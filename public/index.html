@@ -187,6 +187,7 @@ canvas{width:100%;height:220px;display:block}
       <input type="time" id="startTime" style="width:130px">
       <label class="row muted">Battery at <input type="number" id="startSoc" min="1" max="100" style="width:70px"> %</label>
       <label class="row muted"><input type="checkbox" id="genOn"> Use generator</label>
+      <select id="genFuel" style="width:auto"></select>
     </div>
   </div>
   <div class="card">
@@ -195,6 +196,11 @@ canvas{width:100%;height:220px;display:block}
     <div class="kv" id="runKV"></div>
     <canvas id="chart" width="900" height="260" style="margin-top:10px"></canvas>
     <p class="muted" style="margin:4px 0 0"><span style="color:var(--acc)">■</span> battery %  <span style="color:var(--acc2)">■</span> solar  <span style="color:var(--bad)">—</span> load (solar &amp; load share a kW scale; top = array size)  <span style="color:var(--bad)">┄</span> reserve floor  <span style="color:var(--ok)">■</span> generator running</p>
+  </div>
+  <div class="card hidden" id="fuelCard">
+    <h2>Generator by fuel</h2>
+    <table id="fuelTbl"></table>
+    <p class="muted">Same load, month and start settings, simulated for a week with the generator starting and stopping at your battery % settings. Max = running watts on that fuel; the generator is held to your max-load % (Settings). "1 tank" = days of outage per tank (gasoline: built-in 6.08 gal; propane: the tank size in Settings; natural gas: unlimited from the gas line).</p>
   </div>
   <div class="card">
     <h2>Same load, every month</h2>
@@ -232,13 +238,16 @@ canvas{width:100%;height:220px;display:block}
   <div class="card">
     <h2>Generator</h2>
     <div class="grid">
-      <label>Generator output (W)<input type="number" data-s="genW"></label>
+      <label>Model<input type="text" id="genModel"></label>
       <label>Max charge rate from gen (W)<input type="number" data-s="genChgW"></label>
       <label>Start when battery ≤ (%)<input type="number" data-s="genStart"></label>
       <label>Stop when battery ≥ (%)<input type="number" data-s="genStop"></label>
-      <label>Fuel per hour<input type="number" data-s="fuelPerH" step="0.01"></label>
-      <label>Fuel unit<input type="text" data-s="fuelUnit"></label>
+      <label>Fuel use at full load (× the 25% figure)<input type="number" step="0.1" id="genFullMult"></label>
+      <label>Max generator load (% of running watts)<input type="number" min="25" max="100" id="genMaxLoad"></label>
     </div>
+    <h3>Per fuel</h3>
+    <table id="genFuelTbl"></table>
+    <p class="muted">Running watts are Champion's spec. Fuel per hour at 25% load comes from Champion's run times (gasoline: 15 h on the 6.08 gal tank; propane: 8 h on a 20 lb tank). Natural gas isn't published, so it's estimated from propane. Use above 25% load is estimated with the full-load multiplier. Set the propane tank to what you'll actually hook up (20, 40, 100 lb…). Tank 0 = unlimited (natural gas line).</p>
   </div>
   <div class="card">
     <h2>Sky condition multipliers</h2>
@@ -412,7 +421,17 @@ function defaults() {
       battKWh: 32, reservePct: 10, battV: 51.2, maxAmps: 90, invMaxW: 16000, invEff: 94, idleW: 60,
       pvKW: 10, derate: 80, pvMaxW: 16000, lat: 47.92,
       psh: [2.8, 3.8, 4.7, 5.3, 5.7, 5.9, 6.1, 5.8, 5.0, 3.9, 2.6, 2.2],
-      genW: 8500, genChgW: 6000, genStart: 25, genStop: 80, fuelPerH: 1.1, fuelUnit: "gal propane",
+      genChgW: 6000, genStart: 25, genStop: 80,
+      gen: {
+        model: "Champion 11000W tri-fuel inverter (201423)", fuel: "propane", fullMult: 2.4, maxLoadPct: 80,
+        // running watts from Champion's spec sheet; fuel/h at 25% load from Champion's run times
+        // (gas: 6.08 gal / 15 h; propane: 20 lb / 8 h); natural gas estimated from propane by energy content
+        fuels: {
+          gasoline: { name: "Gasoline", runW: 9000, per25: 0.405, unit: "gal", tank: 6.08, tankName: "built-in tank" },
+          propane:  { name: "Propane",  runW: 8100, per25: 2.5,   unit: "lb",  tank: 20,   tankName: "tank" },
+          natgas:   { name: "Natural gas", runW: 7290, per25: 52, unit: "ft³", tank: 0,   tankName: "utility line" },
+        },
+      },
       wx: { "Sunny": 1.25, "Average": 1.0, "Cloudy": 0.4, "Overcast": 0.15, "Snow on panels": 0.03 },
       month: new Date().getMonth(), wxSel: "Average", startTime: "18:00", startSoc: 100, genOn: false,
     },
@@ -430,6 +449,8 @@ S.s.month = new Date().getMonth();   // runtime defaults to this month each time
 function normalize(st) {
   const D = defaults();
   for (const k in D.s) if (st.s[k] === undefined) st.s[k] = D.s[k];
+  for (const k in D.s.gen.fuels) if (!st.s.gen.fuels[k]) st.s.gen.fuels[k] = D.s.gen.fuels[k];
+  if (st.s.gen.maxLoadPct === undefined) st.s.gen.maxLoadPct = D.s.gen.maxLoadPct;
   if (!st.checklists) { st.checklists = D.checklists; delete st["groups"]; }
   if (!st.devices) { st.devices = D.devices; st.presets = D.presets; st.activePreset = D.activePreset; }
   st.s.month = new Date().getMonth();
@@ -710,7 +731,13 @@ function loadNow(m = S.s.month) {
   const on = S.devices.filter(d => d.use);
   return { avg: on.reduce((a, d) => a + effAvg(d, m), 0), peak: on.reduce((a, d) => a + Math.max(+d.peak || 0, effAvg(d, m)), 0), n: on.length };
 }
-function simulate({ month, wxMult, gen, maxDays = 14 }) {
+function genFuel(key) { const g = S.s.gen; return g.fuels[key || g.fuel] || g.fuels.propane; }
+function fuelRate(f, outW) {   // fuel per hour at a given output, linear through the 25% point and full-load point
+  const beta = (S.s.gen.fullMult - 1) / 0.75, alpha = 1 - 0.25 * beta;
+  return f.per25 * (alpha + beta * Math.min(1, Math.max(0, outW / f.runW)));
+}
+function simulate({ month, wxMult, gen, maxDays = 14, fuel }) {
+  const G = genFuel(fuel);
   const s = S.s, L = loadNow(month);
   const cap = s.battKWh, floor = cap * s.reservePct / 100;
   let e = cap * Math.min(100, Math.max(0, s.startSoc)) / 100;
@@ -719,7 +746,7 @@ function simulate({ month, wxMult, gen, maxDays = 14 }) {
   const on = S.devices.filter(d => d.use);
   const hourAC = Array.from({ length: 24 }, (_, h) => on.reduce((a, d) => a + effAt(d, month, h), 0) + s.idleW);
   const acW = L.avg + s.idleW, dcW = acW / (s.invEff / 100);
-  let genRun = false, genH = 0, runtime = Infinity, minSoc = 100;
+  let genRun = false, genH = 0, fuelUsed = 0, genKWh = 0, runtime = Infinity, minSoc = 100;
   const series = [];
   const steps = maxDays * 24 / dt;
   for (let i = 0; i <= steps; i++) {
@@ -737,9 +764,11 @@ function simulate({ month, wxMult, gen, maxDays = 14 }) {
     if (i === steps) break;
     let dE;
     if (genRun) {
-      const chg = Math.max(0, Math.min(s.genW - ldAC, s.genChgW)) * 0.92;
-      dE = (pv * 0.96 + chg) * dt / 1000;
-      genH += dt;
+      const lim = G.runW * Math.min(100, S.s.gen.maxLoadPct ?? 100) / 100;
+      const chgIn = Math.max(0, Math.min(lim - ldAC, s.genChgW, (cap - e) * 1000 / dt / 0.92));
+      const out = Math.min(G.runW, ldAC + chgIn);
+      dE = (pv * 0.96 + chgIn * 0.92) * dt / 1000;
+      genH += dt; genKWh += out * dt / 1000; fuelUsed += fuelRate(G, out) * dt;
     } else {
       const net = pv - ldDC;
       dE = (net > 0 ? net * 0.96 : net) * dt / 1000;
@@ -748,7 +777,7 @@ function simulate({ month, wxMult, gen, maxDays = 14 }) {
     e = Math.min(cap, e + dE);
     if (!gen && e < floor) { runtime = t + dt * (before - floor) / (before - e); e = floor; series.push({ t: runtime, soc: s.reservePct, pv, ld: ldAC, gen: false }); break; }
   }
-  return { runtime, series, genH, days: maxDays, minSoc, acW, dcW, L, hourAC };
+  return { runtime, series, genH, fuelUsed, genKWh, fuel: G, days: maxDays, minSoc, acW, dcW, L, hourAC };
 }
 
 /* ---------------- runtime UI ---------------- */
@@ -772,6 +801,22 @@ function renderRuntimeControls() {
 $("#startTime").onchange = e => { S.s.startTime = e.target.value || "18:00"; save(); recalc(); };
 $("#startSoc").oninput = e => { S.s.startSoc = Math.min(100, Math.max(0, +e.target.value || 0)); save(); recalc(); };
 $("#genOn").onchange = e => { S.s.genOn = e.target.checked; save(); recalc(); };
+$("#genFuel").onchange = e => { S.s.gen.fuel = e.target.value; save(); recalc(); renderGenSettings(); };
+function renderGenSettings() {
+  const g = S.s.gen;
+  $("#genFuel").innerHTML = Object.entries(g.fuels).map(([k, f]) => `<option value="${k}" ${k === g.fuel ? "selected" : ""}>${esc(f.name)}</option>`).join("");
+  $("#genModel").value = g.model; $("#genFullMult").value = g.fullMult; $("#genMaxLoad").value = g.maxLoadPct ?? 100;
+  $("#genFuelTbl").innerHTML = `<tr><th>Fuel</th><th>Running W</th><th>Fuel/h at 25%</th><th>Unit</th><th>Tank</th></tr>` +
+    Object.entries(g.fuels).map(([k, f]) => `<tr><td>${esc(f.name)}</td>
+      <td><input type="number" data-f="${k}" data-k="runW" value="${f.runW}"></td>
+      <td><input type="number" step="0.01" data-f="${k}" data-k="per25" value="${f.per25}"></td>
+      <td>${esc(f.unit)}</td>
+      <td><input type="number" step="0.01" data-f="${k}" data-k="tank" value="${f.tank}"></td></tr>`).join("");
+  document.querySelectorAll("#genFuelTbl input").forEach(el => el.oninput = () => { g.fuels[el.dataset.f][el.dataset.k] = +el.value || 0; save(); recalc(); });
+}
+$("#genMaxLoad").oninput = e => { S.s.gen.maxLoadPct = Math.min(100, Math.max(25, +e.target.value || 80)); save(); recalc(); };
+$("#genModel").oninput = e => { S.s.gen.model = e.target.value; save(); };
+$("#genFullMult").oninput = e => { S.s.gen.fullMult = Math.max(1, +e.target.value || 1); save(); recalc(); };
 
 function wxMult() { return S.s.wx[S.s.wxSel] ?? 1; }
 
@@ -779,6 +824,7 @@ function recalc() {
   const s = S.s, L = loadNow(), m = s.month, wm = wxMult();
   const noGen = simulate({ month: m, wxMult: wm, gen: false });
   const res = s.genOn ? simulate({ month: m, wxMult: wm, gen: true, maxDays: 7 }) : noGen;
+  const byFuel = s.genOn ? Object.keys(s.gen.fuels).map(k => simulate({ month: m, wxMult: wm, gen: true, maxDays: 7, fuel: k })) : [];
   const solarDay = solarDayKWh(m, wm);
   const loadDay = noGen.dcW * 24 / 1000;
 
@@ -800,7 +846,7 @@ function recalc() {
   if (L.peak > s.invMaxW) W.push(["", `Worst case: if every ticked device hit its highest recorded draw at the same moment, that's ${fmtW(L.peak)} — over the ${fmtW(s.invMaxW)} inverter limit. Unlikely, but avoid running big heaters/ovens/dryer together.`]);
   if (noGen.dcW > battMaxW) W.push(["bad", `Average draw ${fmtW(noGen.dcW)} from the battery is over your ${s.maxAmps} A cap (${fmtW(battMaxW)}).`]);
   else if (L.peak / (s.invEff / 100) > battMaxW) W.push(["", `Short peaks (oven, dryer, water heater elements) can pull more than your ${s.maxAmps} A battery cap (${fmtW(battMaxW)}) at night. Normal average draw is fine.`]);
-  if (s.genOn && s.genW < noGen.acW) W.push(["bad", `Generator (${fmtW(s.genW)}) can't carry the ${fmtW(noGen.acW)} load by itself.`]);
+  if (s.genOn && genFuel().runW < noGen.acW) W.push(["bad", `On ${genFuel().name.toLowerCase()} the generator (${fmtW(genFuel().runW)}) can't carry the ${fmtW(noGen.acW)} load by itself.`]);
   if (L.n === 0) W.push(["", "No devices ticked on the Loads tab."]);
   $("#warns").innerHTML = W.map(([c, t]) => `<div class="warn ${c}">${t}</div>`).join("");
 
@@ -821,11 +867,24 @@ function recalc() {
     kv += `<span>Hits ${s.reservePct}% around</span><b>${end.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}${dayN ? ` (day ${dayN + 1})` : ""}</b>`;
   }
   if (s.genOn) {
-    const perDay = res.genH / res.days;
-    kv += `<span>Generator run time (avg)</span><b>${perDay.toFixed(1)} h/day</b>
-      <span>Fuel</span><b>${(perDay * s.fuelPerH).toFixed(1)} ${esc(s.fuelUnit)}/day</b>`;
+    const f = res.fuel, hDay = res.genH / res.days, fDay = res.fuelUsed / res.days, avgOut = res.genH ? res.genKWh * 1000 / res.genH : 0;
+    kv += `<span>Generator (${esc(f.name.toLowerCase())}, ${fmtW(f.runW)} running)</span><b>${hDay.toFixed(1)} h/day</b>
+      <span>Average output while running</span><b>${fmtW(avgOut)} (${Math.round(avgOut / f.runW * 100)}% load)</b>
+      <span>Fuel</span><b>${fDay.toFixed(f.unit === "ft³" ? 0 : 1)} ${esc(f.unit)}/day</b>
+      <span>${f.tank ? `One ${f.tank} ${esc(f.unit)} ${esc(f.tankName)} lasts` : "Supply"}</span><b>${f.tank ? (fDay > 0 ? (f.tank / fDay).toFixed(1) + " days" : "—") : "unlimited (gas line)"}</b>`;
   }
   $("#runKV").innerHTML = kv;
+  $("#fuelCard").classList.toggle("hidden", !s.genOn);
+  if (s.genOn) {
+    let t = `<tr><th>Fuel</th><th>Max</th><th>Hrs/day</th><th>Fuel/day</th><th>1 tank</th></tr>`;
+    byFuel.forEach(r => {
+      const f = r.fuel, hDay = r.genH / r.days, fDay = r.fuelUsed / r.days, avg = r.genH ? r.genKWh * 1000 / r.genH : 0;
+      t += `<tr class="${f === res.fuel ? "cur" : ""}"><td>${esc(f.name)}</td><td>${(f.runW / 1000).toFixed(1)} kW</td><td>${hDay.toFixed(1)}</td>
+        <td>${fDay.toFixed(f.unit === "ft³" ? 0 : 1)} ${esc(f.unit)}</td>
+        <td>${f.tank ? (fDay > 0 ? `${(f.tank / fDay).toFixed(1)} d` : "—") : "∞"}</td></tr>`;
+    });
+    $("#fuelTbl").innerHTML = t;
+  }
   drawChart(res);
 
   // month table
@@ -912,7 +971,8 @@ document.getElementById("themeSeg").querySelectorAll("button").forEach(b => b.on
 document.getElementById("themeBtn").onclick = () => applyTheme({ auto: "light", light: "dark", dark: "auto" }[theme]);
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => { if (theme === "auto") applyTheme("auto"); });
 applyTheme(theme);
-function renderAll() { renderChecklist(); renderDevices(); renderPresets(); renderRuntimeControls(); renderSettings(); recalc(); }
+function renderAll() {
+  renderGenSettings(); renderChecklist(); renderDevices(); renderPresets(); renderRuntimeControls(); renderSettings(); recalc(); }
 renderAll();
 window.addEventListener("resize", () => { if ($("#tab-runtime").classList.contains("on")) recalc(); });
 
