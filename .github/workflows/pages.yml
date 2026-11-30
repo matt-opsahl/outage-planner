@@ -19,6 +19,12 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Stamp app version
+        run: |
+          V="$(date -u +%Y%m%d%H%M)-${GITHUB_SHA::7}"
+          sed -i "s/__APP_VERSION__/$V/" public/index.html
+          sed -i "s/outage-planner-v[0-9a-z.-]*/outage-planner-$V/" public/sw.js
+          echo "{\"v\":\"$V\"}" > public/version.json
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
