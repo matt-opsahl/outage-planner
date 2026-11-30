@@ -1032,11 +1032,14 @@ const SKEY = "outage-planner-sync";
 let SM = { mode: "auto", url: "", token: "", ghRepo: "matt-opsahl/outage-planner-data", ghToken: "", device: "", rev: null, dirty: false, last: null };
 try { Object.assign(SM, JSON.parse(localStorage.getItem(SKEY)) || {}); } catch {}
 const saveSM = () => { try { localStorage.setItem(SKEY, JSON.stringify(SM)); } catch {} };
+// Copies published by the GitHub Pages workflow get a stamped version; the Docker copy doesn't.
+const PUBLISHED_BUILD = !"__APP_VERSION__".startsWith("__") || /\.github\.io$/.test(location.hostname);
 function syncMode() {
   if (SM.mode !== "auto") return SM.mode;
-  if (/\.github\.io$/.test(location.hostname)) return "github";
-  if (/^https?:$/.test(location.protocol) || SM.url) return "server";
-  return SM.ghToken ? "github" : "off";
+  if (SM.ghToken) return "github";                         // a GitHub token was entered on this device
+  if (PUBLISHED_BUILD) return "github";                    // github.io or a custom domain on Pages
+  if (/^https?:$/.test(location.protocol) || SM.url) return "server";   // Docker copy
+  return "off";
 }
 function serverBase() {
   if (SM.url.trim()) return SM.url.trim().replace(/\/+$/, "");

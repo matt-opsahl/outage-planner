@@ -24,6 +24,15 @@ Stack: one self-contained page (`public/index.html`, no build step), Node 20 ser
 
 The first device to sync fills the data repo; the others pull from it. Every sync is a commit in the data repo, so the full history is there. If two devices both changed things while apart, the app asks which version to keep.
 
+### Custom domain (optional)
+
+No reverse proxy needed: Pages serves the domain itself with its own HTTPS certificate.
+
+1. Verify the parent domain first (account Settings → Pages → Verified domains → Add a domain → add the TXT record it shows). This stops anyone else claiming subdomains of it on Pages.
+2. DNS: add `CNAME  outage  →  matt-opsahl.github.io` (DNS only / not proxied if the DNS host is Cloudflare).
+3. Repo Settings → Pages → Custom domain: `outage.<your-domain>` → Save. When the DNS check passes, tick **Enforce HTTPS**.
+4. Re-install the app on each device from the new address and paste its GitHub token again (browsers keep app data per address). Its data comes back from the data repo on the first sync.
+
 Pages is published by `.github/workflows/pages.yml` whenever `public/` changes on `main` (repo Settings → Pages → Source: **GitHub Actions**).
 
 ## Deploy (Docker server)
