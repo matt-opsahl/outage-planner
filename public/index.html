@@ -71,6 +71,7 @@ button.i:hover{color:var(--ink)}
 .dev.hd{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid var(--line)}
 .dev.off .nm{color:var(--muted)}
 .dev .nm{width:100%}
+.dev .circ{font-size:12px;padding:2px 4px;font-weight:600;background:transparent}
 .dev .mbtn{font-size:11px;color:var(--acc2);cursor:pointer;border:0;background:none;padding:0;text-align:left}
 .mgrid{grid-column:1/-1;display:grid;grid-template-columns:repeat(6,1fr);gap:6px;padding:4px 0 8px}
 .mgrid label{font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:2px}
@@ -172,6 +173,12 @@ canvas{width:100%;height:220px;display:block}
     </div>
     <p class="muted">Avg W = average draw over a day (what the Emporia shows as daily kWh ÷ 24 × 1000). Peak W = the most it pulls at once (compressor/motor start, heating element). Peak is used to check the inverter can carry everything at once.</p>
     <div class="kv" id="loadKV" style="margin-top:8px"></div>
+  </div>
+  <div class="card">
+    <h2>FlexBOSS21 output</h2>
+    <table id="fbTbl"></table>
+    <div id="fbWarn"></div>
+    <p class="muted">"All on at peak" adds up the highest recorded draw of <b>every</b> device on that circuit, ticked or not, as if they all started together and kept running. Real use is far lower because things cycle; that's the "Running now" column (ticked devices, this month's averages). Non-critical devices aren't powered in an outage. Inverter limit and battery amps are under Settings.</p>
   </div>
 </section>
 
@@ -451,6 +458,7 @@ function normalize(st) {
   const D = defaults();
   for (const k in D.s) if (st.s[k] === undefined) st.s[k] = D.s[k];
   for (const k in D.s.gen.fuels) if (!st.s.gen.fuels[k]) st.s.gen.fuels[k] = D.s.gen.fuels[k];
+  (st.devices || []).forEach(d => { if (!d.circuit) d.circuit = guessCircuit(d); });
   if (st.s.gen.maxLoadPct === undefined) st.s.gen.maxLoadPct = D.s.gen.maxLoadPct;
   if (!st.checklists) { st.checklists = D.checklists; delete st["groups"]; }
   if (!st.devices) { st.devices = D.devices; st.presets = D.presets; st.activePreset = D.activePreset; }
@@ -556,6 +564,15 @@ $("#addGroupBtn").onclick = () => { const v = $("#newGroup").value.trim(); if (v
 
 /* ---------------- loads ---------------- */
 const openMonths = new Set();
+const CIRCUITS = { flexboss: ["FlexBOSS21", "#16a34a"], smart: ["Smart load", "#d97706"], noncrit: ["Non-critical", "#64748b"] };
+function guessCircuit(d) {
+  const n = (d.name || "").toLowerCase();
+  if (/not backed up|non-critical|humidifier/.test(n)) return "noncrit";
+  if (/smart load/.test(n)) return "smart";
+  return "flexboss";
+}
+// a device only draws from the batteries if it's ticked AND on a backed-up circuit
+const active = (d) => d.use && (d.circuit || guessCircuit(d)) !== "noncrit";
 function effAvg(d, m) { return d.monthly && d.monthly[m] != null ? +d.monthly[m] : (+d.avg || 0); }
 // load at a given hour: uses the device's hour-of-day pattern for that month when it has one
 function effAt(d, m, h) {
@@ -577,15 +594,22 @@ function renderDevices() {
   const L = $("#devList"); L.innerHTML = "";
   S.devices.forEach((d, i) => {
     const r = document.createElement("div");
-    r.className = "dev" + (d.use ? "" : " off");
-    r.innerHTML = `<input type="checkbox" ${d.use ? "checked" : ""}>
-      <div><input class="nm" value="${esc(d.name)}"><button class="mbtn">${d.hourly ? "📈 by month + hour ▾" : d.monthly ? "📅 by month ▾" : "＋ set by month"}</button></div>
+    if (!d.circuit) d.circuit = guessCircuit(d);
+    const nc = d.circuit === "noncrit";
+    r.className = "dev" + (active(d) ? "" : " off");
+    r.innerHTML = `<input type="checkbox" ${d.use && !nc ? "checked" : ""} ${nc ? 'disabled title="Non-critical: not powered during an outage"' : ""}>
+      <div><input class="nm" value="${esc(d.name)}">
+        <div class="row" style="gap:8px;margin-top:3px;flex-wrap:wrap">
+          <select class="circ" style="border-color:${CIRCUITS[d.circuit][1]};color:${CIRCUITS[d.circuit][1]}">${Object.entries(CIRCUITS).map(([k, [n]]) => `<option value="${k}" ${k === d.circuit ? "selected" : ""}>${n}</option>`).join("")}</select>
+          <button class="mbtn">${d.hourly ? "📈 by month + hour ▾" : d.monthly ? "📅 by month ▾" : "＋ set by month"}</button>
+        </div></div>
       <input type="number" min="0" value="${Math.round(effAvg(d, S.s.month))}">
       <input type="number" min="0" value="${d.peak}">
       <button class="i delbtn" title="Delete">✕</button>`;
     const [cb, nm, av, pk] = r.querySelectorAll("input");
     cb.onchange = () => { d.use = cb.checked; S.activePreset = null; r.classList.toggle("off", !d.use); save(); renderPresets(); recalc(); };
     nm.oninput = () => { d.name = nm.value; save(); };
+    r.querySelector(".circ").onchange = (e) => { d.circuit = e.target.value; save(); renderDevices(); recalc(); };
     av.oninput = () => { setMonthAvg(d, S.s.month, +av.value || 0); save(); recalc(); };
     r.querySelector(".mbtn").onclick = () => {
       if (!d.monthly) d.monthly = Array(12).fill(+d.avg || 0);
@@ -729,7 +753,7 @@ function solarW(m, doy, hour, wxMult) {
   return Math.min(peak * Math.sin(Math.PI * t / dl), S.s.pvMaxW);
 }
 function loadNow(m = S.s.month) {
-  const on = S.devices.filter(d => d.use);
+  const on = S.devices.filter(active);
   return { avg: on.reduce((a, d) => a + effAvg(d, m), 0), peak: on.reduce((a, d) => a + Math.max(+d.peak || 0, effAvg(d, m)), 0), n: on.length };
 }
 function genFuel(key) { const g = S.s.gen; return g.fuels[key || g.fuel] || g.fuels.propane; }
@@ -744,7 +768,7 @@ function simulate({ month, wxMult, gen, maxDays = 14, fuel }) {
   let e = cap * Math.min(100, Math.max(0, s.startSoc)) / 100;
   const [hh, mm] = (s.startTime || "18:00").split(":").map(Number);
   const start = hh + mm / 60, dt = 0.25;
-  const on = S.devices.filter(d => d.use);
+  const on = S.devices.filter(active);
   const hourAC = Array.from({ length: 24 }, (_, h) => on.reduce((a, d) => a + effAt(d, month, h), 0) + s.idleW);
   const acW = L.avg + s.idleW, dcW = acW / (s.invEff / 100);
   let genRun = false, genH = 0, fuelUsed = 0, genKWh = 0, runtime = Infinity, minSoc = 100;
@@ -841,6 +865,31 @@ function recalc() {
     <span>Worst case if all peak at once</span><b>${fmtW(L.peak)}</b>
     <span>Energy per day</span><b>${(L.avg * 24 / 1000).toFixed(1)} kWh</b>
     ${S.ref && S.ref.wholeHouse ? `<span>Whole house normally (${MONTHS[S.s.month]}, Emporia)</span><b>${fmtW(S.ref.wholeHouse[S.s.month])}</b>` : ""}`;
+
+  // FlexBOSS21 output summary
+  {
+    const pk = d => Math.max(+d.peak || 0, effAvg(d, m));
+    const grp = k => S.devices.filter(d => d.circuit === k);
+    const row = (label, list, bold) => {
+      const all = list.reduce((a, d) => a + pk(d), 0), now = list.filter(active).reduce((a, d) => a + effAvg(d, m), 0);
+      return { label, n: list.length, all, now, bold };
+    };
+    const fb = row("FlexBOSS21 panel", grp("flexboss")), sm = row("Smart loads", grp("smart")), nc = grp("noncrit");
+    const tot = { label: "Total from the FlexBOSS21", n: fb.n + sm.n, all: fb.all + sm.all, now: fb.now + sm.now, bold: true };
+    const dcA = w => w / (s.invEff / 100) / s.battV;
+    let t = `<tr><th>Circuit</th><th>Devices</th><th>Running now</th><th>All on at peak</th></tr>`;
+    [fb, sm, tot].forEach(r => t += `<tr${r.bold ? ' class="cur"' : ""}><td>${r.label}</td><td>${r.n}</td><td>${fmtW(r.now)}</td><td>${fmtW(r.all)}</td></tr>`);
+    t += `<tr><td class="muted">Non-critical (off in outage)</td><td>${nc.length}</td><td>—</td><td>—</td></tr>`;
+    t += `<tr><td>At 240 V</td><td></td><td>${(tot.now / 240).toFixed(1)} A</td><td>${(tot.all / 240).toFixed(1)} A</td></tr>`;
+    t += `<tr><td>From the battery (no sun)</td><td></td><td>${dcA(tot.now).toFixed(0)} A</td><td>${dcA(tot.all).toFixed(0)} A</td></tr>`;
+    const usable = s.battKWh * (100 - s.reservePct) / 100;
+    t += `<tr><td>Full battery lasts</td><td></td><td>${fmtH(usable * 1000 / (tot.now / (s.invEff / 100) || 1))}</td><td>${fmtH(usable * 1000 / (tot.all / (s.invEff / 100) || 1))}</td></tr>`;
+    $("#fbTbl").innerHTML = t;
+    const fw = [];
+    fw.push([tot.all > s.invMaxW ? "bad" : "", `All on at peak is <b>${fmtW(tot.all)}</b> — ${Math.round(tot.all / s.invMaxW * 100)}% of the ${fmtW(s.invMaxW)} inverter limit${tot.all > s.invMaxW ? `, ${fmtW(tot.all - s.invMaxW)} over. Keep big loads from running together (smart loads off, stagger heaters/ovens/dryer).` : ". It can carry everything at once."}`]);
+    if (dcA(tot.all) > s.maxAmps) fw.push(["", `That would pull ${dcA(tot.all).toFixed(0)} A from the batteries (no sun) — over your ${s.maxAmps} A limit by ${(dcA(tot.all) - s.maxAmps).toFixed(0)} A.`]);
+    $("#fbWarn").innerHTML = fw.map(([c, x]) => `<div class="warn ${c}">${x}</div>`).join("");
+  }
 
   // warnings
   const W = [], battMaxW = s.battV * s.maxAmps;
