@@ -1,0 +1,16 @@
+services:
+  outage-planner:
+    build: .
+    restart: unless-stopped
+    environment:
+      # Optional: devices syncing with this server must enter the same token in Settings
+      SYNC_TOKEN: ${SYNC_TOKEN:-}
+      # Backups: pull the phones' synced copy from the private GitHub data repo
+      GITHUB_DATA_REPO: ${GITHUB_DATA_REPO:-matt-opsahl/outage-planner-data}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
+    ports:
+      - "${OUTAGE_PORT:-8796}:8796"
+    volumes:
+      # Server-synced state (state.json + last 30 versions in history/)
+      - ./data:/data

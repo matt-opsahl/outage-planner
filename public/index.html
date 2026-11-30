@@ -1,0 +1,1019 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f172a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Outage">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Outage Planner</title>
+<style>
+:root{
+  --bg:#f4f6f9; --card:#fff; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0;
+  --acc:#d97706; --acc2:#0ea5e9; --ok:#16a34a; --bad:#dc2626; --warn:#b45309;
+  --chip:#f1f5f9; --input:#fff;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0b1120; --card:#131c2e; --ink:#e2e8f0; --muted:#94a3b8; --line:#26324a;
+  --acc:#f59e0b; --acc2:#38bdf8; --ok:#4ade80; --bad:#f87171; --warn:#fbbf24;
+  --chip:#1b2640; --input:#0f172a;
+}}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{position:sticky;top:0;z-index:5;background:#0f172a;color:#f8fafc;padding:calc(env(safe-area-inset-top) + 10px) 14px 0}
+.sum{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}
+.stat{flex:1 1 90px;background:#1e293b;border-radius:10px;padding:6px 10px;min-width:90px}
+.stat b{display:block;font-size:20px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stat span{font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:.04em}
+.stat.big b{color:#fbbf24}
+nav{display:flex;margin-top:10px;overflow-x:auto}
+nav button{flex:1;background:none;border:0;color:#cbd5e1;padding:10px 8px;font:inherit;font-weight:600;border-bottom:3px solid transparent;cursor:pointer;white-space:nowrap}
+nav button.on{color:#fff;border-color:#f59e0b}
+main{max-width:900px;margin:0 auto;padding:12px 12px calc(env(safe-area-inset-bottom) + 40px)}
+section.tab{display:none}section.tab.on{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
+h2{font-size:16px;margin:0 0 8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+h2 .sp{flex:1}
+h3{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:14px 0 6px}
+.muted{color:var(--muted);font-size:13px}
+input,select,textarea{font:inherit;color:var(--ink);background:var(--input);border:1px solid var(--line);border-radius:8px;padding:7px 8px;min-width:0}
+input[type=number]{width:100%;text-align:right;font-variant-numeric:tabular-nums}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--acc);flex:none;margin:0}
+button.b{font:inherit;font-weight:600;border:1px solid var(--line);background:var(--chip);color:var(--ink);border-radius:8px;padding:7px 12px;cursor:pointer}
+button.b.pri{background:var(--acc);border-color:var(--acc);color:#111}
+button.b.dg{color:var(--bad)}
+button.i{border:0;background:none;color:var(--muted);font-size:18px;cursor:pointer;padding:4px 6px;line-height:1}
+button.i:hover{color:var(--ink)}
+.row{display:flex;gap:8px;align-items:center}
+.task{display:flex;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
+.task:last-child{border-bottom:0}
+.task input[type=text]{flex:1;border-color:transparent;background:transparent;padding:6px 4px}
+.task input[type=text]:focus{border-color:var(--line);background:var(--input)}
+.task .tx{flex:1;padding:4px;cursor:pointer;user-select:none}
+.task.done .tx{text-decoration:line-through;color:var(--muted)}
+.task.done input[type=text]{text-decoration:line-through;color:var(--muted)}
+.dev{display:grid;grid-template-columns:26px 1fr 84px 84px 26px;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.dev.hd{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;border-bottom:1px solid var(--line)}
+.dev.off .nm{color:var(--muted)}
+.dev .nm{width:100%}
+.dev .mbtn{font-size:11px;color:var(--acc2);cursor:pointer;border:0;background:none;padding:0;text-align:left}
+.mgrid{grid-column:1/-1;display:grid;grid-template-columns:repeat(6,1fr);gap:6px;padding:4px 0 8px}
+.mgrid label{font-size:11px;color:var(--muted);display:flex;flex-direction:column;gap:2px}
+.mgrid label.cur{color:var(--acc);font-weight:700}
+@media (max-width:520px){.mgrid{grid-template-columns:repeat(4,1fr)}}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}
+.grid label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--chip);color:var(--ink);border-radius:999px;padding:6px 11px;cursor:pointer}
+.seg button.on{background:var(--acc);border-color:var(--acc);color:#111;font-weight:700}
+.warn{border-left:4px solid var(--warn);background:color-mix(in srgb,var(--warn) 12%,var(--card));padding:8px 10px;border-radius:8px;margin:6px 0;font-size:14px}
+.bad{border-left-color:var(--bad);background:color-mix(in srgb,var(--bad) 12%,var(--card))}
+table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{padding:6px 6px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+tr.cur td{background:color-mix(in srgb,var(--acc) 16%,transparent);font-weight:700}
+canvas{width:100%;height:220px;display:block}
+.kv{display:grid;grid-template-columns:1fr auto;gap:4px 12px;font-size:14px}
+.kv b{font-variant-numeric:tabular-nums;text-align:right}
+.hidden{display:none!important}
+.printonly{display:none}
+@media print{.printonly{display:block}}
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 18px);transform:translateX(-50%);background:#0f172a;color:#fff;padding:9px 16px;border-radius:999px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:20}
+.toast.on{opacity:.95}
+@media (max-width:520px){
+  .dev{grid-template-columns:24px 1fr 70px 70px 22px;gap:6px}
+  .stat b{font-size:17px}
+}
+@media print{
+  header,nav,.noprint,button{display:none!important}
+  section.tab{display:block!important}
+  #tab-runtime,#tab-settings{display:none!important}
+  .card{border:0;padding:0}
+  body{background:#fff;color:#000}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="sum">
+    <div class="stat"><span>Load</span><b id="sLoad">–</b></div>
+    <div class="stat"><span>Battery</span><b id="sBatt">–</b></div>
+    <div class="stat"><span>Solar today</span><b id="sSolar">–</b></div>
+    <div class="stat big"><span>Est. runtime</span><b id="sRun">–</b></div>
+  </div>
+  <div id="syncBadge" style="font-size:12px;color:#94a3b8;margin-top:6px;cursor:pointer" title="Sync status — tap to sync now"></div>
+  <nav>
+    <button data-tab="checklist" class="on">Checklist</button>
+    <button data-tab="loads">Loads</button>
+    <button data-tab="runtime">Runtime</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+</header>
+
+<main>
+<!-- CHECKLIST -->
+<section class="tab on" id="tab-checklist">
+  <div class="card noprint">
+    <div class="seg" id="seasonSeg" style="margin-bottom:10px"></div>
+    <div class="row" style="flex-wrap:wrap">
+      <span class="muted" id="ckProg" style="flex:1"></span>
+      <button class="b" id="ckEdit">Edit list</button>
+      <button class="b" id="ckReset">Uncheck all</button>
+      <button class="b" onclick="window.print()">Print</button>
+    </div>
+  </div>
+  <div id="ckGroups"></div>
+  <div class="card noprint hidden" id="ckAddGroup">
+    <div class="row"><input id="newGroup" placeholder="New section name" style="flex:1"><button class="b" id="addGroupBtn">Add section</button></div>
+    <div class="row" style="margin-top:10px;flex-wrap:wrap"><span class="muted">Replace this season's list with a copy of:</span><select id="copyFrom"></select><button class="b" id="copyBtn">Copy</button></div>
+  </div>
+</section>
+
+<!-- LOADS -->
+<section class="tab" id="tab-loads">
+  <div class="card">
+    <h2>Scenario <span class="sp"></span>
+      <button class="b" id="pSave">Save as…</button>
+    </h2>
+    <div class="seg" id="presets"></div>
+    <p class="muted" style="margin:8px 0 0">Tick what you'll run during the outage. Save the selection as a scenario (e.g. "Winter – bare minimum") so you can switch with one tap.</p>
+  </div>
+  <div class="card">
+    <h2>Devices <span class="sp"></span>
+      <button class="b" id="devAll">All</button><button class="b" id="devNone">None</button>
+    </h2>
+    <div class="row" style="margin-bottom:4px"><span class="muted">Showing averages for</span><select id="loadMonth" style="width:90px;flex:none"></select></div>
+    <p class="muted" id="monthNote" style="margin:0 0 6px"></p>
+    <div class="dev hd"><span></span><span>Device</span><span style="text-align:right" id="avgHd">Avg W</span><span style="text-align:right">Peak W</span><span></span></div>
+    <div id="devList"></div>
+    <div class="row" style="margin-top:10px;flex-wrap:wrap">
+      <button class="b pri" id="devAdd">+ Add device</button>
+      <button class="b" id="devSort">Sort by watts</button>
+      <label class="b" style="display:inline-block">Import Emporia CSV<input type="file" id="emporiaFile" accept=".csv,text/csv" hidden></label>
+    </div>
+    <p class="muted">Avg W = average draw over a day (what the Emporia shows as daily kWh ÷ 24 × 1000). Peak W = the most it pulls at once (compressor/motor start, heating element). Peak is used to check the inverter can carry everything at once.</p>
+    <div class="kv" id="loadKV" style="margin-top:8px"></div>
+  </div>
+</section>
+
+<!-- RUNTIME -->
+<section class="tab" id="tab-runtime">
+  <div class="card">
+    <h2>Time of year</h2>
+    <div class="seg" id="monthSeg"></div>
+    <h3>Sky conditions</h3>
+    <div class="seg" id="wxSeg"></div>
+    <h3>Outage starts at</h3>
+    <div class="row" style="flex-wrap:wrap">
+      <input type="time" id="startTime" style="width:130px">
+      <label class="row muted">Battery at <input type="number" id="startSoc" min="1" max="100" style="width:70px"> %</label>
+      <label class="row muted"><input type="checkbox" id="genOn"> Use generator</label>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Result</h2>
+    <div id="warns"></div>
+    <div class="kv" id="runKV"></div>
+    <canvas id="chart" width="900" height="260" style="margin-top:10px"></canvas>
+    <p class="muted" style="margin:4px 0 0"><span style="color:var(--acc)">■</span> battery %  <span style="color:var(--acc2)">■</span> solar  <span style="color:var(--bad)">—</span> load (solar &amp; load share a kW scale; top = array size)  <span style="color:var(--bad)">┄</span> reserve floor  <span style="color:var(--ok)">■</span> generator running</p>
+  </div>
+  <div class="card">
+    <h2>Same load, every month</h2>
+    <table id="monthTbl"></table>
+    <p class="muted">Uses the selected sky conditions. Runtime is from the start time and battery % above until the battery hits your reserve floor (without the generator).</p>
+  </div>
+</section>
+
+<!-- SETTINGS -->
+<section class="tab" id="tab-settings">
+  <div class="card">
+    <h2>Battery &amp; inverter</h2>
+    <div class="grid">
+      <label>Battery capacity (kWh)<input type="number" data-s="battKWh" step="0.1"></label>
+      <label>Reserve floor – stop at (%)<input type="number" data-s="reservePct" min="0" max="90"></label>
+      <label>Battery voltage (V)<input type="number" data-s="battV" step="0.1"></label>
+      <label>Max battery draw (A)<input type="number" data-s="maxAmps"></label>
+      <label>Inverter max continuous (W)<input type="number" data-s="invMaxW"></label>
+      <label>Inverter efficiency (%)<input type="number" data-s="invEff"></label>
+      <label>Inverter idle draw (W)<input type="number" data-s="idleW"></label>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Solar</h2>
+    <div class="grid">
+      <label>Array size (kW DC)<input type="number" data-s="pvKW" step="0.1"></label>
+      <label>System derate (%)<input type="number" data-s="derate"></label>
+      <label>Max solar charge (W)<input type="number" data-s="pvMaxW"></label>
+      <label>Latitude<input type="number" data-s="lat" step="0.01"></label>
+    </div>
+    <h3>Average sun hours per day by month (kWh per kW of panels, clear-to-average sky)</h3>
+    <div class="grid" id="pshGrid" style="grid-template-columns:repeat(auto-fill,minmax(80px,1fr))"></div>
+    <p class="muted">Starting values are rough estimates for Grand Forks at a 40° tilt. Replace them with your PVWatts / design numbers if you have them.</p>
+  </div>
+  <div class="card">
+    <h2>Generator</h2>
+    <div class="grid">
+      <label>Generator output (W)<input type="number" data-s="genW"></label>
+      <label>Max charge rate from gen (W)<input type="number" data-s="genChgW"></label>
+      <label>Start when battery ≤ (%)<input type="number" data-s="genStart"></label>
+      <label>Stop when battery ≥ (%)<input type="number" data-s="genStop"></label>
+      <label>Fuel per hour<input type="number" data-s="fuelPerH" step="0.01"></label>
+      <label>Fuel unit<input type="text" data-s="fuelUnit"></label>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Sky condition multipliers</h2>
+    <div class="grid" id="wxGrid"></div>
+  </div>
+  <div class="card">
+    <h2>Sync between devices</h2>
+    <p class="muted">Every device keeps its own copy and works with no network. Sync shares changes between devices whenever one can be reached.</p>
+    <div class="grid">
+      <label>Sync with<select id="syncMode">
+        <option value="auto">Automatic</option>
+        <option value="github">GitHub (works anywhere with internet / cell data)</option>
+        <option value="server">My server (Docker on the home network)</option>
+        <option value="off">Off – this device only</option></select></label>
+      <label>This device's name<input type="text" id="syncDevice" placeholder="e.g. Matt's phone"></label>
+    </div>
+    <div class="grid" id="ghFields" style="margin-top:10px">
+      <label>GitHub data repo (owner/name)<input type="text" id="ghRepo" placeholder="matt-opsahl/outage-planner-data"></label>
+      <label>GitHub token (fine-grained, Contents read &amp; write on that repo)<input type="password" id="ghToken" autocomplete="off"></label>
+    </div>
+    <div class="grid" id="srvFields" style="margin-top:10px">
+      <label>Server address (blank = where this page came from)<input type="text" id="syncUrl" placeholder="https://outage.example.com"></label>
+      <label>Sync token (SYNC_TOKEN in .env, if set)<input type="password" id="syncToken" autocomplete="off"></label>
+    </div>
+    <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="b pri" id="syncNow">Sync now</button><span class="muted" id="syncStatus"></span></div>
+    <p class="muted" id="syncHelp"></p>
+  </div>
+  <div class="card">
+    <h2>Backup file</h2>
+    <p class="muted">Every device also keeps its own copy, so the app works with no network. A backup file is a manual way to copy everything between devices.</p>
+    <div class="row" style="flex-wrap:wrap">
+      <button class="b pri" id="exp">Export backup file</button>
+      <label class="b">Import backup file<input type="file" id="imp" accept=".json,application/json" hidden></label>
+      <button class="b dg" id="wipe">Reset to defaults</button>
+    </div>
+    <p class="muted" id="offlineNote"></p>
+  </div>
+</section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const KEY = "outage-planner-v1";
+const EMPORIA = null;   // no personal data in the public app — import your backup file or sync to load your devices
+
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const uid = () => Math.random().toString(36).slice(2, 10);
+
+function defaults() {
+  const d = (name, avg, peak, use) => ({ id: uid(), name, avg, peak, use });
+  const devices = EMPORIA ? JSON.parse(JSON.stringify(EMPORIA.devices)) : [
+    d("Furnace (blower)", 400, 1000, true), d("Refrigerator", 70, 550, true), d("Freezer", 50, 450, true),
+    d("Sump pump", 80, 900, true), d("Rest of house (lights, internet, etc.)", 1000, 3000, true),
+    d("Water heater (smart load)", 650, 4800, false), d("Hot tub (smart load)", 600, 8800, false),
+    d("AC (smart load)", 400, 3700, false), d("Dryer (smart load)", 130, 5500, false)];
+  const t = (text) => ({ id: uid(), text, done: false });
+  return {
+    v: 1,
+    checklists: (() => {
+      const G = (name, items) => ({ id: uid(), name, tasks: items.map(t) });
+      const start = (extra) => G("Right away", [
+        "Confirm inverter switched to battery (check EG4 app/screen)",
+        "Confirm smart loads shed: hot tub, AC, dryer, water heater, oven 1",
+        "Note the time and battery % here",
+        ...extra]);
+      const end = (extra) => G("When power returns", [
+        "Confirm inverter back on grid",
+        "Turn smart loads back on as needed",
+        "Shut down generator, let it cool, top up fuel",
+        ...extra,
+        "Restart anything shut off (server, lights)",
+        "Uncheck this list for next time"]);
+      return {
+        winter: [
+          start(["Set thermostat down to ~64°F", "Check furnace is running on backup", "Check both sump pumps have power"]),
+          G("First hour", [
+            "Check the Minnkota outage map on phone data",
+            "Pick a scenario on the Loads tab and check runtime (Dec/Jan)",
+            "Turn off humidifier and anything not on the plan",
+            "Charge phones / power banks",
+            "Check generator fuel (propane + gasoline) before dark"]),
+          G("If it lasts", [
+            "Start generator at the start % — winter nights drain the battery",
+            "Generator outside only, away from doors/windows (CO)",
+            "Keep fridges and freezer closed",
+            "Watch for cold spots / pipes on outside walls",
+            "Keep garage door shut to hold heat on the batteries",
+            "Clear snow off panels if safe",
+            "Re-check runtime every few hours"]),
+          end(["Reset thermostat and humidifier"]),
+        ],
+        spring: [
+          start(["Check both sump pumps are running (snowmelt / spring rain)"]),
+          G("First hour", [
+            "Check the Minnkota outage map and river/flood news",
+            "Pick a scenario on the Loads tab and check runtime",
+            "Turn off floor heat and anything not on the plan",
+            "Charge phones / power banks",
+            "Check generator fuel"]),
+          G("If it lasts", [
+            "Check sump pits every few hours",
+            "Start generator at the start % if needed",
+            "Generator outside only, away from doors/windows (CO)",
+            "Keep fridges and freezer closed",
+            "Re-check runtime every few hours"]),
+          end([]),
+        ],
+        summer: [
+          start(["Decide on AC — leave off unless it's really hot (big load)", "Check both sump pumps have power (storms)"]),
+          G("First hour", [
+            "Check the Minnkota outage map and weather / storm warnings",
+            "Pick a scenario on the Loads tab and check runtime (Jun–Aug)",
+            "Close blinds on sunny sides, use fans instead of AC",
+            "Charge phones / power banks",
+            "Check generator fuel"]),
+          G("If it lasts", [
+            "Run big loads (water heater, laundry) midday while solar is strong",
+            "Keep fridges and freezer closed",
+            "Hot tub: check water temp / chemicals if out more than a day",
+            "Generator outside only, away from doors/windows (CO)",
+            "Re-check runtime every few hours"]),
+          end(["Reset AC / thermostat"]),
+        ],
+        fall: [
+          start(["Check furnace is running on backup if it's cold", "Check both sump pumps have power"]),
+          G("First hour", [
+            "Check the Minnkota outage map on phone data",
+            "Pick a scenario on the Loads tab and check runtime (Sep–Nov)",
+            "Turn off anything not on the plan",
+            "Charge phones / power banks",
+            "Check generator fuel — stock up before winter"]),
+          G("If it lasts", [
+            "Start generator at the start % — shorter days, less solar",
+            "Generator outside only, away from doors/windows (CO)",
+            "Keep fridges and freezer closed",
+            "Clear leaves / early snow off panels if safe",
+            "Re-check runtime every few hours"]),
+          end([]),
+        ],
+      };
+    })(),
+    devices,
+    presets: EMPORIA ? JSON.parse(JSON.stringify(EMPORIA.presets)) : [{ id: "p1", name: "Essentials", ids: devices.filter(x => x.use).map(x => x.id) }],
+    activePreset: EMPORIA ? "p2" : "p1",
+    ref: EMPORIA ? { wholeHouse: EMPORIA.wholeHouse, source: EMPORIA.source } : null,
+    s: {
+      battKWh: 32, reservePct: 10, battV: 51.2, maxAmps: 90, invMaxW: 16000, invEff: 94, idleW: 60,
+      pvKW: 10, derate: 80, pvMaxW: 16000, lat: 47.92,
+      psh: [2.8, 3.8, 4.7, 5.3, 5.7, 5.9, 6.1, 5.8, 5.0, 3.9, 2.6, 2.2],
+      genW: 8500, genChgW: 6000, genStart: 25, genStop: 80, fuelPerH: 1.1, fuelUnit: "gal propane",
+      wx: { "Sunny": 1.25, "Average": 1.0, "Cloudy": 0.4, "Overcast": 0.15, "Snow on panels": 0.03 },
+      month: new Date().getMonth(), wxSel: "Average", startTime: "18:00", startSoc: 100, genOn: false,
+    },
+  };
+}
+
+let S;
+try { S = JSON.parse(localStorage.getItem(KEY)) || defaults(); } catch { S = defaults(); }
+if (!S.checklists) { S.checklists = defaults().checklists; delete S["groups"]; }
+S.s.month = new Date().getMonth();   // runtime defaults to this month each time it opens
+
+// fill any missing settings from newer defaults
+(() => { const D = defaults(); for (const k in D.s) if (S.s[k] === undefined) S.s[k] = D.s[k]; })();
+
+function normalize(st) {
+  const D = defaults();
+  for (const k in D.s) if (st.s[k] === undefined) st.s[k] = D.s[k];
+  if (!st.checklists) { st.checklists = D.checklists; delete st["groups"]; }
+  if (!st.devices) { st.devices = D.devices; st.presets = D.presets; st.activePreset = D.activePreset; }
+  st.s.month = new Date().getMonth();
+  return st;
+}
+let saveT;
+function save(fromSync) {
+  clearTimeout(saveT);
+  saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast("Couldn't save: " + e.message); } }, 150);
+  if (!fromSync && typeof markDirty === "function") markDirty();
+}
+const $ = (q, el = document) => el.querySelector(q);
+const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+function toast(m) { const t = $("#toast"); t.textContent = m; t.classList.add("on"); setTimeout(() => t.classList.remove("on"), 1800); }
+const fmtW = (w) => w >= 1000 ? (w / 1000).toFixed(2) + " kW" : Math.round(w) + " W";
+function fmtH(h) {
+  if (!isFinite(h)) return "∞";
+  if (h >= 48) return (h / 24).toFixed(1) + " days";
+  const H = Math.floor(h), M = Math.round((h - H) * 60);
+  return H + "h " + String(M).padStart(2, "0") + "m";
+}
+
+/* ---------------- tabs ---------------- */
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll("section.tab").forEach(x => x.classList.toggle("on", x.id === "tab-" + b.dataset.tab));
+  if (b.dataset.tab === "runtime") recalc();
+  window.scrollTo(0, 0);
+});
+
+/* ---------------- checklist ---------------- */
+const SEASONS = [["winter", "Winter", "Dec–Feb"], ["spring", "Spring", "Mar–May"], ["summer", "Summer", "Jun–Aug"], ["fall", "Fall", "Sep–Nov"]];
+const seasonOf = (m) => ["winter","winter","spring","spring","spring","summer","summer","summer","fall","fall","fall","winter"][m];
+const NOW_SEASON = seasonOf(new Date().getMonth());
+let curSeason = NOW_SEASON;          // not saved: always opens on today's season
+const groups = () => S.checklists[curSeason] || (S.checklists[curSeason] = []);
+function renderSeasons() {
+  const seg = $("#seasonSeg"); seg.innerHTML = "";
+  SEASONS.forEach(([k, n, r]) => {
+    const b = document.createElement("button");
+    b.className = k === curSeason ? "on" : "";
+    b.innerHTML = `${n}${k === NOW_SEASON ? " • now" : ""} <span style="opacity:.6;font-size:11px">${r}</span>`;
+    b.onclick = () => { curSeason = k; renderChecklist(); };
+    seg.appendChild(b);
+  });
+  $("#copyFrom").innerHTML = SEASONS.filter(([k]) => k !== curSeason).map(([k, n]) => `<option value="${k}">${n}</option>`).join("");
+}
+$("#copyBtn").onclick = () => {
+  const from = $("#copyFrom").value, fn = SEASONS.find(x => x[0] === from)[1], tn = SEASONS.find(x => x[0] === curSeason)[1];
+  if (!confirm(`Replace the ${tn} list with a copy of the ${fn} list?`)) return;
+  S.checklists[curSeason] = JSON.parse(JSON.stringify(S.checklists[from])).map(g => ({ ...g, id: uid(), tasks: g.tasks.map(t => ({ ...t, id: uid(), done: false })) }));
+  save(); renderChecklist();
+};
+let editMode = false;
+function renderChecklist() {
+  renderSeasons();
+  const wrap = $("#ckGroups");
+  wrap.innerHTML = `<h2 class="printonly">Power outage checklist — ${SEASONS.find(x => x[0] === curSeason)[1]}</h2>`;
+  let total = 0, done = 0;
+  groups().forEach((g, gi) => {
+    const c = document.createElement("div");
+    c.className = "card";
+    c.innerHTML = `<h2>${editMode ? `<input class="gname" value="${esc(g.name)}" style="flex:1">` : esc(g.name)}<span class="sp"></span>
+      ${editMode ? `<button class="i" data-a="gup" title="Move up">↑</button><button class="i" data-a="gdel" title="Delete section">🗑</button>` : ""}</h2>`;
+    g.tasks.forEach((t, ti) => {
+      total++; if (t.done) done++;
+      const r = document.createElement("div");
+      r.className = "task" + (t.done ? " done" : "");
+      r.innerHTML = `<input type="checkbox" ${t.done ? "checked" : ""}>
+        ${editMode ? `<input type="text" value="${esc(t.text)}">` : `<span class="tx">${esc(t.text)}</span>`}
+        ${editMode ? `<button class="i" data-a="up" title="Move up">↑</button><button class="i" data-a="del" title="Delete">✕</button>` : ""}`;
+      const cb = r.querySelector("input[type=checkbox]"), tx = r.querySelector("input[type=text], .tx");
+      cb.onchange = () => { t.done = cb.checked; save(); renderChecklist(); };
+      if (!editMode) tx.onclick = () => { t.done = !t.done; save(); renderChecklist(); };
+      tx.oninput = () => { t.text = tx.value; save(); };
+      r.querySelector('[data-a="up"]')?.addEventListener("click", () => { if (ti > 0) { [g.tasks[ti - 1], g.tasks[ti]] = [g.tasks[ti], g.tasks[ti - 1]]; save(); renderChecklist(); } });
+      r.querySelector('[data-a="del"]')?.addEventListener("click", () => { g.tasks.splice(ti, 1); save(); renderChecklist(); });
+      c.appendChild(r);
+    });
+    if (editMode) {
+      const a = document.createElement("div");
+      a.className = "row"; a.style.marginTop = "8px";
+      a.innerHTML = `<input placeholder="Add a step…" style="flex:1"><button class="b">Add</button>`;
+      const inp = a.querySelector("input");
+      const add = () => { if (inp.value.trim()) { g.tasks.push({ id: uid(), text: inp.value.trim(), done: false }); save(); renderChecklist(); } };
+      a.querySelector("button").onclick = add;
+      inp.onkeydown = e => { if (e.key === "Enter") add(); };
+      c.appendChild(a);
+      c.querySelector(".gname").oninput = e => { g.name = e.target.value; save(); };
+      c.querySelector('[data-a="gup"]').onclick = () => { if (gi > 0) { [groups()[gi - 1], groups()[gi]] = [groups()[gi], groups()[gi - 1]]; save(); renderChecklist(); } };
+      c.querySelector('[data-a="gdel"]').onclick = () => { if (confirm(`Delete section "${g.name}" and its ${g.tasks.length} steps?`)) { groups().splice(gi, 1); save(); renderChecklist(); } };
+    }
+    wrap.appendChild(c);
+  });
+  $("#ckProg").textContent = `${done} of ${total} done`;
+  $("#ckEdit").textContent = editMode ? "Done editing" : "Edit list";
+  $("#ckAddGroup").classList.toggle("hidden", !editMode);
+}
+$("#ckEdit").onclick = () => { editMode = !editMode; renderChecklist(); };
+$("#ckReset").onclick = () => { if (confirm("Uncheck every step?")) { groups().forEach(g => g.tasks.forEach(t => t.done = false)); save(); renderChecklist(); } };
+$("#addGroupBtn").onclick = () => { const v = $("#newGroup").value.trim(); if (v) { groups().push({ id: uid(), name: v, tasks: [] }); $("#newGroup").value = ""; save(); renderChecklist(); } };
+
+/* ---------------- loads ---------------- */
+const openMonths = new Set();
+function effAvg(d, m) { return d.monthly && d.monthly[m] != null ? +d.monthly[m] : (+d.avg || 0); }
+// load at a given hour: uses the device's hour-of-day pattern for that month when it has one
+function effAt(d, m, h) {
+  const row = d.hourly && d.hourly[m];
+  if (!row) return effAvg(d, m);
+  const mean = row.reduce((a, b) => a + b, 0) / 24;
+  return mean > 0 ? row[h] * effAvg(d, m) / mean : effAvg(d, m);
+}
+function setMonthAvg(d, m, v) {
+  if (d.monthly) d.monthly[m] = v; else d.avg = v;
+}
+function renderDevices() {
+  const lm = $("#loadMonth");
+  if (!lm.options.length) { lm.innerHTML = MONTHS.map((m, i) => `<option value="${i}">${m}</option>`).join(""); lm.onchange = () => { S.s.month = +lm.value; save(); renderDevices(); renderRuntimeControls(); recalc(); }; }
+  lm.value = S.s.month;
+  $("#avgHd").textContent = "Avg W · " + MONTHS[S.s.month];
+  const nM = S.devices.filter(d => d.monthly).length;
+  $("#monthNote").textContent = S.ref && S.ref.source ? `Data: ${S.ref.source}. Each device also has an hour-by-hour pattern for each month.` : (nM ? `(${nM} of ${S.devices.length} devices have month-by-month values)` : "");
+  const L = $("#devList"); L.innerHTML = "";
+  S.devices.forEach((d, i) => {
+    const r = document.createElement("div");
+    r.className = "dev" + (d.use ? "" : " off");
+    r.innerHTML = `<input type="checkbox" ${d.use ? "checked" : ""}>
+      <div><input class="nm" value="${esc(d.name)}"><button class="mbtn">${d.hourly ? "📈 by month + hour ▾" : d.monthly ? "📅 by month ▾" : "＋ set by month"}</button></div>
+      <input type="number" min="0" value="${Math.round(effAvg(d, S.s.month))}">
+      <input type="number" min="0" value="${d.peak}">
+      <button class="i delbtn" title="Delete">✕</button>`;
+    const [cb, nm, av, pk] = r.querySelectorAll("input");
+    cb.onchange = () => { d.use = cb.checked; S.activePreset = null; r.classList.toggle("off", !d.use); save(); renderPresets(); recalc(); };
+    nm.oninput = () => { d.name = nm.value; save(); };
+    av.oninput = () => { setMonthAvg(d, S.s.month, +av.value || 0); save(); recalc(); };
+    r.querySelector(".mbtn").onclick = () => {
+      if (!d.monthly) d.monthly = Array(12).fill(+d.avg || 0);
+      openMonths.has(d.id) ? openMonths.delete(d.id) : openMonths.add(d.id);
+      save(); renderDevices();
+    };
+    if (openMonths.has(d.id) && d.monthly) {
+      const g = document.createElement("div"); g.className = "mgrid";
+      g.innerHTML = MONTHS.map((m, k) => `<label class="${k === S.s.month ? "cur" : ""}">${m}<input type="number" min="0" data-k="${k}" value="${Math.round(d.monthly[k] ?? 0)}"></label>`).join("")
+        + `<button class="b dg" style="grid-column:1/-1;justify-self:start;font-size:12px">Use one value all year</button>`;
+      g.querySelectorAll("input").forEach(inp => inp.oninput = () => { setMonthAvg(d, +inp.dataset.k, +inp.value || 0); if (+inp.dataset.k === S.s.month) av.value = inp.value; save(); recalc(); });
+      g.querySelector("button").onclick = () => { d.avg = Math.round(effAvg(d, S.s.month)); delete d.monthly; delete d.hourly; openMonths.delete(d.id); save(); renderDevices(); recalc(); };
+      r.appendChild(g);
+    }
+    pk.oninput = () => { d.peak = +pk.value || 0; save(); recalc(); };
+    r.querySelector(".delbtn").onclick = () => { if (confirm(`Delete "${d.name}"?`)) { S.devices.splice(i, 1); save(); renderDevices(); recalc(); } };
+    L.appendChild(r);
+  });
+}
+$("#devAdd").onclick = () => { S.devices.push({ id: uid(), name: "New device", avg: 100, peak: 100, use: true }); save(); renderDevices(); recalc(); const n = document.querySelectorAll("#devList .nm"); n[n.length - 1].select(); };
+$("#devSort").onclick = () => { S.devices.sort((a, b) => b.avg - a.avg); save(); renderDevices(); };
+$("#devAll").onclick = () => { S.devices.forEach(d => d.use = true); S.activePreset = null; save(); renderDevices(); renderPresets(); recalc(); };
+$("#devNone").onclick = () => { S.devices.forEach(d => d.use = false); S.activePreset = null; save(); renderDevices(); renderPresets(); recalc(); };
+
+function renderPresets() {
+  const P = $("#presets"); P.innerHTML = "";
+  S.presets.forEach((p, i) => {
+    const b = document.createElement("button");
+    b.textContent = p.name;
+    b.className = S.activePreset === p.id ? "on" : "";
+    b.onclick = () => {
+      const set = new Set(p.ids);
+      S.devices.forEach(d => d.use = set.has(d.id));
+      S.activePreset = p.id; save(); renderDevices(); renderPresets(); recalc();
+    };
+    b.oncontextmenu = (e) => { e.preventDefault(); presetMenu(i); };
+    let pressT; b.ontouchstart = () => pressT = setTimeout(() => presetMenu(i), 600); b.ontouchend = () => clearTimeout(pressT);
+    P.appendChild(b);
+  });
+  if (!S.presets.length) P.innerHTML = '<span class="muted">No scenarios yet.</span>';
+  else P.insertAdjacentHTML("beforeend", '<span class="muted" style="align-self:center;font-size:12px">(long-press / right-click to rename, update or delete)</span>');
+}
+function presetMenu(i) {
+  const p = S.presets[i];
+  const a = prompt(`Scenario "${p.name}":\n  1 = update with current ticks\n  2 = rename\n  3 = delete`, "1");
+  if (a === "1") { p.ids = S.devices.filter(d => d.use).map(d => d.id); S.activePreset = p.id; toast("Updated"); }
+  else if (a === "2") { const n = prompt("New name", p.name); if (n) p.name = n; }
+  else if (a === "3" && confirm(`Delete "${p.name}"?`)) S.presets.splice(i, 1);
+  save(); renderPresets();
+}
+$("#pSave").onclick = () => {
+  const n = prompt("Name this scenario (e.g. Winter – essentials)");
+  if (!n) return;
+  const p = { id: uid(), name: n, ids: S.devices.filter(d => d.use).map(d => d.id) };
+  S.presets.push(p); S.activePreset = p.id; save(); renderPresets();
+};
+
+/* Emporia CSV: columns like "Time Bucket (America/Chicago)", "Fridge (kWhs)", ... */
+function parseCSV(text) {
+  const rows = []; let row = [], f = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true;
+    else if (c === ",") { row.push(f); f = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(f); rows.push(row); row = []; f = ""; }
+    else f += c;
+  }
+  if (f || row.length) { row.push(f); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim()));
+}
+$("#emporiaFile").onchange = async (e) => {
+  const file = e.target.files[0]; e.target.value = "";
+  if (!file) return;
+  const rows = parseCSV(await file.text());
+  if (rows.length < 3) return alert("That file doesn't look like an Emporia export.");
+  const head = rows[0];
+  const times = rows.slice(1).map(r => Date.parse(r[0]));
+  let stepH = NaN;
+  if (times.length > 1 && isFinite(times[0]) && isFinite(times[1])) stepH = Math.abs(times[1] - times[0]) / 3.6e6;
+  if (!isFinite(stepH) || stepH <= 0) {
+    const g = prompt("How long is each row in this export?\n  1MIN, 15MIN, 1H or 1DAY", /day/i.test(file.name) ? "1DAY" : "1H");
+    stepH = { "1MIN": 1 / 60, "15MIN": 0.25, "1H": 1, "1DAY": 24 }[String(g).toUpperCase()] || 1;
+  }
+  const rowMonth = rows.slice(1).map(r => { const t = Date.parse(r[0]); return isFinite(t) ? new Date(t).getMonth() : -1; });
+  const multiMonth = new Set(rowMonth.filter(x => x >= 0)).size > 1;
+  const found = [];
+  head.forEach((h, ci) => {
+    if (ci === 0) return;
+    const m = h.match(/^(.*?)\s*\((kWhs?|kWh|Watts?|W)\)\s*$/i);
+    let name = (m ? m[1] : h).trim();
+    if (/^Home-/.test(name)) name = name.slice(5).split("-").pop().trim();
+    if (!name || /^(main|mains|balance|total)/i.test(name)) return;
+    const isW = m && /^w/i.test(m[2]);
+    const vals = rows.slice(1).map(r => parseFloat(r[ci])).filter(v => isFinite(v));
+    if (!vals.length) return;
+    let avg, peak;
+    if (isW) { avg = vals.reduce((a, b) => a + b, 0) / vals.length; peak = Math.max(...vals); }
+    else {
+      const kwh = vals.reduce((a, b) => a + b, 0);
+      avg = kwh / (vals.length * stepH) * 1000;
+      peak = Math.max(...vals) / stepH * 1000;
+    }
+    let monthly = null;
+    if (multiMonth) {
+      const sum = Array(12).fill(0), cnt = Array(12).fill(0);
+      rows.slice(1).forEach((r, k) => { const v = parseFloat(r[ci]), mo = rowMonth[k]; if (mo >= 0 && isFinite(v)) { sum[mo] += v; cnt[mo]++; } });
+      monthly = sum.map((v, k) => cnt[k] ? Math.round(isW ? v / cnt[k] : v / (cnt[k] * stepH) * 1000) : null);
+      const have = monthly.filter(v => v != null);
+      if (have.length < 12) { const fill = Math.round(avg); monthly = monthly.map(v => v ?? fill); }
+    }
+    found.push({ name, avg: Math.round(avg), peak: Math.round(Math.max(peak, avg)), monthly });
+  });
+  if (!found.length) return alert("No circuit columns found. Expected headers like \"Fridge (kWhs)\".");
+  let upd = 0, add = 0;
+  found.forEach(f => {
+    const ex = S.devices.find(d => (d.src || d.name).trim().toLowerCase() === f.name.toLowerCase() || d.name.trim().toLowerCase() === f.name.toLowerCase());
+    if (ex) { ex.avg = f.avg; ex.peak = f.peak; if (f.monthly) ex.monthly = f.monthly; upd++; }
+    else { S.devices.push({ id: uid(), name: f.name, avg: f.avg, peak: f.peak, use: false, ...(f.monthly ? { monthly: f.monthly } : {}) }); add++; }
+  });
+  save(); renderDevices(); recalc();
+  alert(`Emporia import: ${upd} updated, ${add} added (unticked).\nRow length used: ${stepH >= 1 ? stepH + " h" : Math.round(stepH * 60) + " min"}.${multiMonth ? "\nMonth-by-month averages were saved for each device (months missing from the file use the overall average)." : "\nTip: export a full year at 1DAY to get month-by-month averages."}\n\nPeak W from hourly/daily data is an average for that period — real start-up surges are higher, so bump Peak W up for motors and compressors.`);
+};
+
+/* ---------------- solar + simulation ---------------- */
+function dayLen(doy, lat) {
+  const decl = 23.44 * Math.sin(2 * Math.PI * (284 + doy) / 365) * Math.PI / 180;
+  const x = -Math.tan(lat * Math.PI / 180) * Math.tan(decl);
+  return x >= 1 ? 0 : x <= -1 ? 24 : 2 * Math.acos(x) * 180 / Math.PI / 15;
+}
+const MID_DOY = [15, 46, 74, 105, 135, 166, 196, 227, 258, 288, 319, 349];
+function solarDayKWh(m, wxMult) { return S.s.pvKW * S.s.psh[m] * (S.s.derate / 100) * wxMult; }
+function solarW(m, doy, hour, wxMult) {
+  const dl = dayLen(doy, S.s.lat);
+  if (dl <= 0) return 0;
+  const dst = m >= 2 && m <= 9 ? 1 : 0;              // clock time vs sun time
+  const noon = 12.5 + dst;                           // ~solar noon in central-zone clock time
+  const rise = noon - dl / 2, t = ((hour - rise) % 24 + 24) % 24;
+  if (t > dl) return 0;
+  const peak = solarDayKWh(m, wxMult) * 1000 * Math.PI / (2 * dl);
+  return Math.min(peak * Math.sin(Math.PI * t / dl), S.s.pvMaxW);
+}
+function loadNow(m = S.s.month) {
+  const on = S.devices.filter(d => d.use);
+  return { avg: on.reduce((a, d) => a + effAvg(d, m), 0), peak: on.reduce((a, d) => a + Math.max(+d.peak || 0, effAvg(d, m)), 0), n: on.length };
+}
+function simulate({ month, wxMult, gen, maxDays = 14 }) {
+  const s = S.s, L = loadNow(month);
+  const cap = s.battKWh, floor = cap * s.reservePct / 100;
+  let e = cap * Math.min(100, Math.max(0, s.startSoc)) / 100;
+  const [hh, mm] = (s.startTime || "18:00").split(":").map(Number);
+  const start = hh + mm / 60, dt = 0.25;
+  const on = S.devices.filter(d => d.use);
+  const hourAC = Array.from({ length: 24 }, (_, h) => on.reduce((a, d) => a + effAt(d, month, h), 0) + s.idleW);
+  const acW = L.avg + s.idleW, dcW = acW / (s.invEff / 100);
+  let genRun = false, genH = 0, runtime = Infinity, minSoc = 100;
+  const series = [];
+  const steps = maxDays * 24 / dt;
+  for (let i = 0; i <= steps; i++) {
+    const t = i * dt, clock = start + t, day = Math.floor(clock / 24), hour = clock % 24;
+    const pv = solarW(month, MID_DOY[month] + day, hour, wxMult);
+    const ldAC = hourAC[Math.floor(hour)], ldDC = ldAC / (s.invEff / 100);
+    const soc = e / cap * 100;
+    if (gen) {
+      if (!genRun && soc <= s.genStart) genRun = true;
+      if (genRun && soc >= s.genStop) genRun = false;
+    }
+    series.push({ t, soc, pv, ld: ldAC, gen: genRun });
+    minSoc = Math.min(minSoc, soc);
+    if (!gen && e <= floor + 1e-9 && i > 0) { runtime = t; break; }
+    if (i === steps) break;
+    let dE;
+    if (genRun) {
+      const chg = Math.max(0, Math.min(s.genW - ldAC, s.genChgW)) * 0.92;
+      dE = (pv * 0.96 + chg) * dt / 1000;
+      genH += dt;
+    } else {
+      const net = pv - ldDC;
+      dE = (net > 0 ? net * 0.96 : net) * dt / 1000;
+    }
+    const before = e;
+    e = Math.min(cap, e + dE);
+    if (!gen && e < floor) { runtime = t + dt * (before - floor) / (before - e); e = floor; series.push({ t: runtime, soc: s.reservePct, pv, ld: ldAC, gen: false }); break; }
+  }
+  return { runtime, series, genH, days: maxDays, minSoc, acW, dcW, L, hourAC };
+}
+
+/* ---------------- runtime UI ---------------- */
+function renderRuntimeControls() {
+  const ms = $("#monthSeg"); ms.innerHTML = "";
+  MONTHS.forEach((m, i) => {
+    const b = document.createElement("button"); b.textContent = m; b.className = S.s.month === i ? "on" : "";
+    b.onclick = () => { S.s.month = i; save(); renderRuntimeControls(); renderDevices(); recalc(); };
+    ms.appendChild(b);
+  });
+  const ws = $("#wxSeg"); ws.innerHTML = "";
+  Object.keys(S.s.wx).forEach(k => {
+    const b = document.createElement("button"); b.textContent = `${k} (${Math.round(S.s.wx[k] * 100)}%)`; b.className = S.s.wxSel === k ? "on" : "";
+    b.onclick = () => { S.s.wxSel = k; save(); renderRuntimeControls(); recalc(); };
+    ws.appendChild(b);
+  });
+  $("#startTime").value = S.s.startTime;
+  $("#startSoc").value = S.s.startSoc;
+  $("#genOn").checked = !!S.s.genOn;
+}
+$("#startTime").onchange = e => { S.s.startTime = e.target.value || "18:00"; save(); recalc(); };
+$("#startSoc").oninput = e => { S.s.startSoc = Math.min(100, Math.max(0, +e.target.value || 0)); save(); recalc(); };
+$("#genOn").onchange = e => { S.s.genOn = e.target.checked; save(); recalc(); };
+
+function wxMult() { return S.s.wx[S.s.wxSel] ?? 1; }
+
+function recalc() {
+  const s = S.s, L = loadNow(), m = s.month, wm = wxMult();
+  const noGen = simulate({ month: m, wxMult: wm, gen: false });
+  const res = s.genOn ? simulate({ month: m, wxMult: wm, gen: true, maxDays: 7 }) : noGen;
+  const solarDay = solarDayKWh(m, wm);
+  const loadDay = noGen.dcW * 24 / 1000;
+
+  $("#sLoad").textContent = fmtW(L.avg);
+  $("#sBatt").textContent = s.battKWh + " kWh";
+  $("#sSolar").textContent = solarDay.toFixed(1) + " kWh";
+  $("#sRun").textContent = isFinite(noGen.runtime) ? fmtH(noGen.runtime) : "14+ days";
+
+  // load summary on loads tab
+  $("#loadKV").innerHTML = `
+    <span>Devices on</span><b>${L.n}</b>
+    <span>Running load (avg)</span><b>${fmtW(L.avg)}</b>
+    <span>Worst case if all peak at once</span><b>${fmtW(L.peak)}</b>
+    <span>Energy per day</span><b>${(L.avg * 24 / 1000).toFixed(1)} kWh</b>
+    ${S.ref && S.ref.wholeHouse ? `<span>Whole house normally (${MONTHS[S.s.month]}, Emporia)</span><b>${fmtW(S.ref.wholeHouse[S.s.month])}</b>` : ""}`;
+
+  // warnings
+  const W = [], battMaxW = s.battV * s.maxAmps;
+  if (L.peak > s.invMaxW) W.push(["", `Worst case: if every ticked device hit its highest recorded draw at the same moment, that's ${fmtW(L.peak)} — over the ${fmtW(s.invMaxW)} inverter limit. Unlikely, but avoid running big heaters/ovens/dryer together.`]);
+  if (noGen.dcW > battMaxW) W.push(["bad", `Average draw ${fmtW(noGen.dcW)} from the battery is over your ${s.maxAmps} A cap (${fmtW(battMaxW)}).`]);
+  else if (L.peak / (s.invEff / 100) > battMaxW) W.push(["", `Short peaks (oven, dryer, water heater elements) can pull more than your ${s.maxAmps} A battery cap (${fmtW(battMaxW)}) at night. Normal average draw is fine.`]);
+  if (s.genOn && s.genW < noGen.acW) W.push(["bad", `Generator (${fmtW(s.genW)}) can't carry the ${fmtW(noGen.acW)} load by itself.`]);
+  if (L.n === 0) W.push(["", "No devices ticked on the Loads tab."]);
+  $("#warns").innerHTML = W.map(([c, t]) => `<div class="warn ${c}">${t}</div>`).join("");
+
+  // result kv
+  const usable = s.battKWh * (s.startSoc - s.reservePct) / 100;
+  let kv = `
+    <span>Load incl. inverter idle &amp; losses</span><b>${fmtW(noGen.dcW)}</b>
+    <span>Usable battery (from ${s.startSoc}% to ${s.reservePct}%)</span><b>${usable.toFixed(1)} kWh</b>
+    <span>Battery only, no sun</span><b>${fmtH(usable * 1000 / noGen.dcW)}</b>
+    <span>Solar per day (${MONTHS[m]}, ${s.wxSel.toLowerCase()})</span><b>${solarDay.toFixed(1)} kWh</b>
+    <span>Load per day</span><b>${loadDay.toFixed(1)} kWh</b>
+    <span>Daily shortfall</span><b>${loadDay > solarDay * 0.96 ? (loadDay - solarDay * 0.96).toFixed(1) + " kWh" : "none"}</b>
+    <span><b style="text-align:left">Runtime with solar</b></span><b style="color:var(--acc);font-size:18px">${isFinite(noGen.runtime) ? fmtH(noGen.runtime) : "14+ days (low " + Math.round(noGen.minSoc) + "%)"}</b>`;
+  if (isFinite(noGen.runtime)) {
+    const [hh, mm] = s.startTime.split(":").map(Number);
+    const end = new Date(2000, 0, 1, hh, mm); end.setMinutes(end.getMinutes() + Math.round(noGen.runtime * 60));
+    const dayN = Math.floor((hh * 60 + mm + noGen.runtime * 60) / 1440);
+    kv += `<span>Hits ${s.reservePct}% around</span><b>${end.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}${dayN ? ` (day ${dayN + 1})` : ""}</b>`;
+  }
+  if (s.genOn) {
+    const perDay = res.genH / res.days;
+    kv += `<span>Generator run time (avg)</span><b>${perDay.toFixed(1)} h/day</b>
+      <span>Fuel</span><b>${(perDay * s.fuelPerH).toFixed(1)} ${esc(s.fuelUnit)}/day</b>`;
+  }
+  $("#runKV").innerHTML = kv;
+  drawChart(res);
+
+  // month table
+  let tb = `<tr><th>Month</th><th>Solar/day</th><th>Load/day</th><th>Runtime</th></tr>`;
+  for (let i = 0; i < 12; i++) {
+    const r = i === m ? noGen : simulate({ month: i, wxMult: wm, gen: false });
+    const sd = solarDayKWh(i, wm);
+    tb += `<tr class="${i === m ? "cur" : ""}"><td>${MONTHS[i]}</td><td>${sd.toFixed(1)} kWh</td><td>${(r.dcW * 24 / 1000).toFixed(1)} kWh</td><td>${isFinite(r.runtime) ? fmtH(r.runtime) : "14+ days"}</td></tr>`;
+  }
+  $("#monthTbl").innerHTML = tb;
+}
+
+function drawChart(res) {
+  const c = $("#chart"), dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth || 600, h = c.clientHeight || 220;
+  c.width = w * dpr; c.height = h * dpr;
+  const x = c.getContext("2d"); x.scale(dpr, dpr); x.clearRect(0, 0, w, h);
+  const css = getComputedStyle(document.documentElement);
+  const col = n => css.getPropertyValue(n).trim();
+  let ser = res.series;
+  const span = isFinite(res.runtime) ? Math.max(24, Math.ceil((res.runtime + 2) / 12) * 12) : Math.min(ser[ser.length - 1].t, 72);
+  ser = ser.filter(p => p.t <= span);
+  const pl = 34, pr = 8, pt = 8, pb = 22, W = w - pl - pr, H = h - pt - pb;
+  const X = t => pl + t / span * W, Y = v => pt + H - v / 100 * H;
+  const pvMax = Math.max(1, S.s.pvKW * 1000);
+  // gen bands
+  x.fillStyle = col("--ok") + "33";
+  ser.forEach((p, i) => { if (p.gen && ser[i + 1]) x.fillRect(X(p.t), pt, X(ser[i + 1].t) - X(p.t) + .5, H); });
+  // solar area
+  x.beginPath(); x.moveTo(X(0), Y(0));
+  ser.forEach(p => x.lineTo(X(p.t), Y(p.pv / pvMax * 100)));
+  x.lineTo(X(ser[ser.length - 1].t), Y(0)); x.closePath();
+  x.fillStyle = col("--acc2") + "40"; x.fill();
+  // load line (same kW scale as solar)
+  x.strokeStyle = col("--bad"); x.lineWidth = 1.2; x.globalAlpha = .6; x.beginPath();
+  ser.forEach((p, i) => { const yv = Y(Math.min(100, p.ld / pvMax * 100)); i ? x.lineTo(X(p.t), yv) : x.moveTo(X(p.t), yv); }); x.stroke(); x.globalAlpha = 1;
+  // grid
+  x.strokeStyle = col("--line"); x.lineWidth = 1; x.fillStyle = col("--muted"); x.font = "11px system-ui";
+  [0, 25, 50, 75, 100].forEach(v => { x.beginPath(); x.moveTo(pl, Y(v)); x.lineTo(pl + W, Y(v)); x.stroke(); x.fillText(v + "%", 2, Y(v) + 4); });
+  const [hh, mm] = S.s.startTime.split(":").map(Number), st = hh + mm / 60;
+  const tick = span > 96 ? 24 : span > 48 ? 12 : 6;
+  for (let k = Math.ceil(st / tick) * tick - st; k <= span; k += tick) {
+    const clock = (st + k) % 24, lab = clock === 0 ? "12a" : clock === 12 ? "12p" : clock < 12 ? clock + "a" : (clock - 12) + "p";
+    x.fillText(lab, X(k) - 8, h - 6);
+  }
+  // floor
+  x.setLineDash([4, 4]); x.strokeStyle = col("--bad");
+  x.beginPath(); x.moveTo(pl, Y(S.s.reservePct)); x.lineTo(pl + W, Y(S.s.reservePct)); x.stroke(); x.setLineDash([]);
+  // soc
+  x.strokeStyle = col("--acc"); x.lineWidth = 2.5; x.beginPath();
+  ser.forEach((p, i) => i ? x.lineTo(X(p.t), Y(p.soc)) : x.moveTo(X(p.t), Y(p.soc))); x.stroke();
+}
+
+/* ---------------- settings ---------------- */
+function renderSettings() {
+  document.querySelectorAll("[data-s]").forEach(el => {
+    const k = el.dataset.s; el.value = S.s[k];
+    el.oninput = () => { S.s[k] = el.type === "number" ? (+el.value || 0) : el.value; save(); recalc(); };
+  });
+  $("#pshGrid").innerHTML = MONTHS.map((m, i) => `<label>${m}<input type="number" step="0.1" data-psh="${i}" value="${S.s.psh[i]}"></label>`).join("");
+  document.querySelectorAll("[data-psh]").forEach(el => el.oninput = () => { S.s.psh[+el.dataset.psh] = +el.value || 0; save(); recalc(); });
+  $("#wxGrid").innerHTML = Object.keys(S.s.wx).map(k => `<label>${esc(k)} (×)<input type="number" step="0.05" data-wx="${esc(k)}" value="${S.s.wx[k]}"></label>`).join("");
+  document.querySelectorAll("[data-wx]").forEach(el => el.oninput = () => { S.s.wx[el.dataset.wx] = +el.value || 0; save(); renderRuntimeControls(); recalc(); });
+}
+$("#exp").onclick = () => {
+  const blob = new Blob([JSON.stringify(S, null, 1)], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = "outage-planner-" + new Date().toISOString().slice(0, 10) + ".json"; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
+$("#imp").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  try {
+    const d = JSON.parse(await f.text());
+    if (!d.devices || !d.groups || !d.s) throw new Error("missing sections");
+    if (!confirm("Replace everything on this device with the imported file?")) return;
+    S = normalize(d); save(); renderAll(); toast("Imported");
+  } catch (err) { alert("Couldn't import: " + err.message); }
+};
+$("#wipe").onclick = () => { if (confirm("Erase your checklist, devices and settings on this device and start over?")) { S = defaults(); save(); renderAll(); } };
+
+function renderAll() { renderChecklist(); renderDevices(); renderPresets(); renderRuntimeControls(); renderSettings(); recalc(); }
+renderAll();
+window.addEventListener("resize", () => { if ($("#tab-runtime").classList.contains("on")) recalc(); });
+
+
+/* ---------------- sync (GitHub repo or Docker server) ---------------- */
+const SKEY = "outage-planner-sync";
+let SM = { mode: "auto", url: "", token: "", ghRepo: "matt-opsahl/outage-planner-data", ghToken: "", device: "", rev: null, dirty: false, last: null };
+try { Object.assign(SM, JSON.parse(localStorage.getItem(SKEY)) || {}); } catch {}
+const saveSM = () => { try { localStorage.setItem(SKEY, JSON.stringify(SM)); } catch {} };
+function syncMode() {
+  if (SM.mode !== "auto") return SM.mode;
+  if (/\.github\.io$/.test(location.hostname)) return "github";
+  if (/^https?:$/.test(location.protocol) || SM.url) return "server";
+  return SM.ghToken ? "github" : "off";
+}
+function serverBase() {
+  if (SM.url.trim()) return SM.url.trim().replace(/\/+$/, "");
+  return /^https?:$/.test(location.protocol) ? location.origin + location.pathname.replace(/[^/]*$/, "").replace(/\/$/, "") : "";
+}
+const syncReady = () => { const m = syncMode(); return m === "github" ? !!(SM.ghRepo && SM.ghToken) : m === "server" ? !!serverBase() : false; };
+async function req(url, opts = {}) {
+  const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 10000);
+  try { return await fetch(url, { cache: "no-store", ...opts, signal: ctl.signal }); } finally { clearTimeout(to); }
+}
+const b64e = (str) => { const by = new TextEncoder().encode(str); let bin = ""; for (let i = 0; i < by.length; i += 0x8000) bin += String.fromCharCode(...by.subarray(i, i + 0x8000)); return btoa(bin); };
+const b64d = (b) => new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s/g, "")), c => c.charCodeAt(0)));
+class SyncErr extends Error {}
+// Each backend: get() -> {rev, data, device, updated}; put(baseRev, data) -> {rev, updated} | {conflict:true}
+const backends = {
+  server: {
+    hdr() { return { "Content-Type": "application/json", ...(SM.token ? { Authorization: "Bearer " + SM.token } : {}) }; },
+    async get() {
+      const r = await req(serverBase() + "/api/state", { headers: this.hdr() });
+      if (r.status === 401) throw new SyncErr("wrong or missing sync token");
+      if (!r.ok) throw new SyncErr("server said " + r.status);
+      const j = await r.json(); return { rev: j.data ? j.rev : null, data: j.data, device: j.device, updated: j.updated, raw: j.rev };
+    },
+    async put(baseRev, data) {
+      const r = await req(serverBase() + "/api/state", { method: "PUT", headers: this.hdr(),
+        body: JSON.stringify({ baseRev: baseRev ?? 0, device: SM.device || "device", data }) });
+      if (r.status === 409) return { conflict: true };
+      if (r.status === 401) throw new SyncErr("wrong or missing sync token");
+      if (!r.ok) throw new SyncErr("server said " + r.status);
+      return await r.json();
+    },
+  },
+  github: {
+    url() { return `https://api.github.com/repos/${SM.ghRepo.trim()}/contents/state.json`; },
+    hdr() { return { Accept: "application/vnd.github+json", Authorization: "Bearer " + SM.ghToken.trim(), "X-GitHub-Api-Version": "2022-11-28" }; },
+    async get() {
+      const r = await req(this.url(), { headers: this.hdr() });
+      if (r.status === 404) {
+        const rr = await req(`https://api.github.com/repos/${SM.ghRepo.trim()}`, { headers: this.hdr() });
+        if (rr.status === 404) throw new SyncErr("repo not found, or the token can't see it");
+        return { rev: null, data: null };
+      }
+      if (r.status === 401) throw new SyncErr("GitHub token is wrong or expired");
+      if (r.status === 403) throw new SyncErr("GitHub refused (token permissions or rate limit)");
+      if (!r.ok) throw new SyncErr("GitHub said " + r.status);
+      const j = await r.json(); const f = JSON.parse(b64d(j.content));
+      return { rev: j.sha, data: f.data, device: f.device, updated: f.updated };
+    },
+    async put(baseRev, data) {
+      const updated = new Date().toISOString(), device = SM.device || "device";
+      const r = await req(this.url(), { method: "PUT", headers: { ...this.hdr(), "Content-Type": "application/json" },
+        body: JSON.stringify({ message: `Sync from ${device}`, content: b64e(JSON.stringify({ updated, device, data }, null, 1)), ...(baseRev ? { sha: baseRev } : {}) }) });
+      if (r.status === 409 || r.status === 422) return { conflict: true };
+      if (r.status === 401) throw new SyncErr("GitHub token is wrong or expired");
+      if (r.status === 403 || r.status === 404) throw new SyncErr("token can't write to that repo (needs Contents: read and write)");
+      if (!r.ok) throw new SyncErr("GitHub said " + r.status);
+      const j = await r.json(); return { rev: j.content.sha, updated };
+    },
+  },
+};
+let syncBusy = false, pushT;
+function badge(txt) { $("#syncBadge").textContent = txt; $("#syncStatus").textContent = txt; }
+function ago(iso) { if (!iso) return ""; const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? "just now" : m < 60 ? m + " min ago" : m < 1440 ? Math.round(m / 60) + " h ago" : Math.round(m / 1440) + " d ago"; }
+function showIdle() {
+  const m = syncMode();
+  if (m === "off") return badge("");
+  if (!syncReady()) return badge(m === "github" ? "⚙ Sync: add your GitHub token in Settings" : "");
+  const where = m === "github" ? "GitHub" : "server";
+  badge(SM.dirty ? `⏳ Changes waiting to sync (${where})` : SM.last ? `☁ Synced with ${where} ${ago(SM.last)}` : `☁ Not synced yet`);
+}
+function markDirty() { if (!syncReady()) return; SM.dirty = true; saveSM(); showIdle(); clearTimeout(pushT); pushT = setTimeout(() => syncNow(), 1500); }
+function applyRemote(r) {
+  S = normalize(r.data); SM.rev = r.rev; SM.dirty = false; SM.last = new Date().toISOString(); saveSM();
+  save(true); renderAll();
+}
+async function push(be, tries = 0) {
+  const res = await be.put(SM.rev, S);
+  if (res.conflict) { if (tries > 2) throw new SyncErr("kept conflicting, try again"); return resolve(be, await be.get(), tries + 1); }
+  SM.rev = res.rev; SM.dirty = false; SM.last = res.updated || new Date().toISOString(); saveSM();
+}
+async function resolve(be, remote, tries = 0) {
+  if (!remote.data) { SM.rev = remote.raw ?? remote.rev ?? null; return push(be, tries); }
+  if (!SM.dirty) return applyRemote(remote);
+  const who = remote.device ? `"${remote.device}"` : "another device";
+  if (confirm(`This device and ${who} both changed things since the last sync.\n\nOK = use ${who}'s version${remote.updated ? " (" + ago(remote.updated) + ")" : ""}\nCancel = keep THIS device's version and send it to the others`)) applyRemote(remote);
+  else { SM.rev = remote.rev; return push(be, tries); }
+}
+async function syncNow(manual) {
+  if (syncBusy) return;
+  if (!syncReady()) { if (manual) toast("Sync isn't set up on this device"); showIdle(); return; }
+  const be = backends[syncMode()];
+  syncBusy = true; badge("↻ Syncing…");
+  try {
+    const remote = await be.get();
+    if (remote.rev != null && remote.rev === SM.rev) { if (SM.dirty) await push(be); else { SM.last = new Date().toISOString(); saveSM(); } }
+    else await resolve(be, remote);
+    showIdle(); if (manual) toast("Synced");
+  } catch (e) {
+    badge(e instanceof SyncErr ? "⚠ Sync: " + e.message
+      : `⚠ Can't reach ${syncMode() === "github" ? "GitHub" : "the server"} — working offline${SM.dirty ? ", changes saved here" : ""}`);
+  } finally { syncBusy = false; }
+}
+function renderSyncSettings() {
+  const m = syncMode();
+  $("#syncMode").value = SM.mode;
+  $("#ghFields").classList.toggle("hidden", m !== "github");
+  $("#srvFields").classList.toggle("hidden", m !== "server");
+  $("#syncHelp").innerHTML = m === "github"
+    ? `Make a token at github.com → Settings → Developer settings → Fine-grained tokens: <b>Only select repositories</b> → your data repo, Permissions → <b>Contents: Read and write</b>. One token per device, so you can revoke a lost phone.`
+    : m === "server" ? "Syncs with the Docker server (home network or through your reverse proxy)." : "";
+}
+$("#syncBadge").onclick = () => syncNow(true);
+$("#syncNow").onclick = () => syncNow(true);
+$("#syncMode").onchange = (e) => { SM.mode = e.target.value; SM.rev = null; saveSM(); renderSyncSettings(); syncNow(true); };
+[["#syncUrl", "url"], ["#syncToken", "token"], ["#syncDevice", "device"], ["#ghRepo", "ghRepo"], ["#ghToken", "ghToken"]].forEach(([sel, k]) => {
+  const el = $(sel); el.value = SM[k] || "";
+  el.onchange = () => { SM[k] = el.value.trim(); if (k !== "device") SM.rev = null; saveSM(); renderSyncSettings(); syncNow(true); };
+});
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") syncNow(); });
+window.addEventListener("online", () => syncNow());
+setInterval(() => { if (document.visibilityState === "visible") syncNow(); }, 45000);
+setInterval(showIdle, 60000);
+renderSyncSettings(); showIdle(); syncNow();
+
+/* ---------------- offline install ---------------- */
+const note = $("#offlineNote");
+if (location.protocol === "file:") note.textContent = "Running from a saved file — works with no internet.";
+else if ("serviceWorker" in navigator && isSecureContext) {
+  navigator.serviceWorker.register("sw.js").then(() => note.textContent = "Cached for offline use. Add to home screen to open it without internet.").catch(() => note.textContent = "Offline cache not available here (sw.js not found).");
+} else note.textContent = "Offline cache needs HTTPS. Save this page as a file, or serve it over HTTPS.";
+</script>
+</body>
+</html>

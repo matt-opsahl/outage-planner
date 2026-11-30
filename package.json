@@ -1,0 +1,13 @@
+{
+  "name": "outage-planner",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Power outage checklist and battery/solar runtime planner (offline-first, syncs between devices)",
+  "type": "module",
+  "scripts": {
+    "start": "node server/server.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
