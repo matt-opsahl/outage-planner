@@ -576,7 +576,50 @@ function guessCircuit(d) {
   return "flexboss";
 }
 // a device only draws from the batteries if it's ticked AND on a backed-up circuit
-const active = (d) => d.use && (d.circuit || guessCircuit(d)) !== "noncrit";
+// on/off can differ by month: d.useM = [12 booleans]; without it, d.use applies to every month
+const usesIn = (d, m = S.s.month) => Array.isArray(d.useM) ? !!d.useM[m] : !!d.use;
+const active = (d, m = S.s.month) => usesIn(d, m) && (d.circuit || guessCircuit(d)) !== "noncrit";
+function setUse(d, months, on) {
+  if (!Array.isArray(d.useM)) d.useM = Array(12).fill(!!d.use);
+  months.forEach(k => d.useM[k] = on);
+  if (d.useM.every(x => x === d.useM[0])) { d.use = d.useM[0]; delete d.useM; }   // same all year -> simple flag
+  else d.use = d.useM.some(Boolean);
+}
+const MON3 = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+function monthsText(arr) {           // [true,false,...] -> "Oct–Apr" style text
+  const on = arr.map((x, i) => x ? i : -1).filter(i => i >= 0);
+  if (!on.length) return "no months"; if (on.length === 12) return "all year";
+  // find runs, allowing wrap past December
+  const runs = []; let start = null;
+  for (let k = 0; k < 24; k++) { const i = k % 12, v = arr[i], prev = arr[(i + 11) % 12];
+    if (v && !prev && k < 12) start = i;
+    if (v && !arr[(i + 1) % 12] && start !== null && (k >= start)) { runs.push([start, i]); start = null; if (k >= 11) break; } }
+  return runs.map(([a, b]) => a === b ? MON3[a] : `${MON3[a]}–${MON3[b]}`).join(", ");
+}
+// --- "which months?" box
+const SEASON_SETS = [
+  ["Only {m}", m => [m]], ["Winter (Dec–Feb)", () => [11, 0, 1]], ["Spring (Mar–May)", () => [2, 3, 4]],
+  ["Summer (Jun–Aug)", () => [5, 6, 7]], ["Fall (Sep–Nov)", () => [8, 9, 10]],
+  ["Heating season (Oct–Apr)", () => [9, 10, 11, 0, 1, 2, 3]], ["All months", () => [...Array(12).keys()]],
+];
+function askMonths(title, applyLabel, onApply, onCancel) {
+  const m = S.s.month, sel = new Set([m]);
+  const box = document.createElement("div");
+  box.style.cssText = "position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;padding:12px";
+  box.innerHTML = `<div class="card" style="max-width:520px;width:100%;margin:0 0 env(safe-area-inset-bottom)">
+    <h2 style="margin-bottom:4px">${title}</h2><p class="muted" style="margin:0 0 10px">Which months should this apply to?</p>
+    <div class="seg" id="amQuick" style="margin-bottom:10px">${SEASON_SETS.map(([l], i) => `<button data-q="${i}">${l.replace("{m}", MON3[m])}</button>`).join("")}</div>
+    <div class="seg" id="amMonths" style="margin-bottom:12px">${MON3.map((n, k) => `<button data-k="${k}">${n}</button>`).join("")}</div>
+    <div class="row" style="justify-content:flex-end"><button class="b" id="amCancel">Cancel</button><button class="b pri" id="amOk">${applyLabel}</button></div></div>`;
+  const paint = () => box.querySelectorAll("#amMonths button").forEach(b => b.classList.toggle("on", sel.has(+b.dataset.k)));
+  box.querySelectorAll("#amQuick button").forEach(b => b.onclick = () => { sel.clear(); SEASON_SETS[+b.dataset.q][1](m).forEach(k => sel.add(k)); paint(); });
+  box.querySelectorAll("#amMonths button").forEach(b => b.onclick = () => { const k = +b.dataset.k; sel.has(k) ? sel.delete(k) : sel.add(k); paint(); });
+  const close = () => box.remove();
+  box.querySelector("#amCancel").onclick = () => { close(); onCancel && onCancel(); };
+  box.onclick = (e) => { if (e.target === box) { close(); onCancel && onCancel(); } };
+  box.querySelector("#amOk").onclick = () => { if (!sel.size) return toast("Pick at least one month"); close(); onApply([...sel]); };
+  paint(); document.body.appendChild(box);
+}
 function effAvg(d, m) { return d.monthly && d.monthly[m] != null ? +d.monthly[m] : (+d.avg || 0); }
 // load at a given hour: uses the device's hour-of-day pattern for that month when it has one
 function effAt(d, m, h) {
@@ -601,20 +644,37 @@ function renderDevices() {
     if (!d.circuit) d.circuit = guessCircuit(d);
     const nc = d.circuit === "noncrit";
     r.className = "dev" + (active(d) ? "" : " off");
-    r.innerHTML = `<input type="checkbox" ${d.use && !nc ? "checked" : ""} ${nc ? 'disabled title="Non-critical: not powered during an outage"' : ""}>
+    r.innerHTML = `<input type="checkbox" ${usesIn(d) && !nc ? "checked" : ""} ${nc ? 'disabled title="Non-critical: not powered during an outage"' : ""}>
       <div><input class="nm" value="${esc(d.name)}">
         <div class="row" style="gap:8px;margin-top:3px;flex-wrap:wrap">
           <select class="circ" style="border-color:${CIRCUITS[d.circuit][1]};color:${CIRCUITS[d.circuit][1]}">${Object.entries(CIRCUITS).map(([k, [n]]) => `<option value="${k}" ${k === d.circuit ? "selected" : ""}>${n}</option>`).join("")}</select>
           <button class="mbtn">${d.hourly ? "📈 by month + hour ▾" : d.monthly ? "📅 by month ▾" : "＋ set by month"}</button>
+          ${Array.isArray(d.useM) ? `<span style="font-size:11px;font-weight:600;color:var(--acc)">on ${monthsText(d.useM)}</span>` : ""}
         </div></div>
       <input type="number" min="0" value="${Math.round(effAvg(d, S.s.month))}">
       <input type="number" min="0" value="${d.peak}">
       <button class="i delbtn" title="Delete">✕</button>`;
     const [cb, nm, av, pk] = r.querySelectorAll("input");
-    cb.onchange = () => { d.use = cb.checked; S.activePreset = null; r.classList.toggle("off", !d.use); save(); renderPresets(); recalc(); };
+    cb.onchange = () => {
+      const on = cb.checked;
+      askMonths(`${on ? "Turn on" : "Turn off"}: ${esc(d.name)}`, on ? "Turn on" : "Turn off",
+        (months) => { setUse(d, months, on); S.activePreset = null; save(); renderDevices(); renderPresets(); recalc(); },
+        () => { cb.checked = !on; });
+    };
     nm.oninput = () => { d.name = nm.value; save(); };
     r.querySelector(".circ").onchange = (e) => { d.circuit = e.target.value; save(); renderDevices(); recalc(); };
-    av.oninput = () => { setMonthAvg(d, S.s.month, +av.value || 0); save(); recalc(); };
+    // typing changes this month right away; when done, ask which other months get the same value
+    const before = effAvg(d, S.s.month);
+    av.oninput = () => { if (!d.monthly) d.monthly = Array(12).fill(+d.avg || 0); setMonthAvg(d, S.s.month, +av.value || 0); save(); recalc(); };
+    av.onchange = () => {
+      const v = +av.value || 0; if (v === before) return;
+      askMonths(`${esc(d.name)}: ${v} W`, "Apply",
+        (months) => { if (!d.monthly) d.monthly = Array(12).fill(+d.avg || 0);
+          for (let k = 0; k < 12; k++) if (k !== S.s.month || !months.includes(k)) { if (months.includes(k)) d.monthly[k] = v; }
+          if (!months.includes(S.s.month)) d.monthly[S.s.month] = before;
+          save(); renderDevices(); recalc(); },
+        () => { setMonthAvg(d, S.s.month, before); save(); renderDevices(); recalc(); });
+    };
     r.querySelector(".mbtn").onclick = () => {
       if (!d.monthly) d.monthly = Array(12).fill(+d.avg || 0);
       openMonths.has(d.id) ? openMonths.delete(d.id) : openMonths.add(d.id);
@@ -635,8 +695,8 @@ function renderDevices() {
 }
 $("#devAdd").onclick = () => { S.devices.push({ id: uid(), name: "New device", avg: 100, peak: 100, use: true }); save(); renderDevices(); recalc(); const n = document.querySelectorAll("#devList .nm"); n[n.length - 1].select(); };
 $("#devSort").onclick = () => { S.devices.sort((a, b) => b.avg - a.avg); save(); renderDevices(); };
-$("#devAll").onclick = () => { S.devices.forEach(d => d.use = true); S.activePreset = null; save(); renderDevices(); renderPresets(); recalc(); };
-$("#devNone").onclick = () => { S.devices.forEach(d => d.use = false); S.activePreset = null; save(); renderDevices(); renderPresets(); recalc(); };
+$("#devAll").onclick = () => { S.devices.forEach(d => { d.use = true; delete d.useM; }); S.activePreset = null; save(); renderDevices(); renderPresets(); recalc(); };
+$("#devNone").onclick = () => { S.devices.forEach(d => { d.use = false; delete d.useM; }); S.activePreset = null; save(); renderDevices(); renderPresets(); recalc(); };
 
 function renderPresets() {
   const P = $("#presets"); P.innerHTML = "";
@@ -646,7 +706,7 @@ function renderPresets() {
     b.className = S.activePreset === p.id ? "on" : "";
     b.onclick = () => {
       const set = new Set(p.ids);
-      S.devices.forEach(d => d.use = set.has(d.id));
+      S.devices.forEach(d => { if (p.useM && Array.isArray(p.useM[d.id])) { d.useM = [...p.useM[d.id]]; d.use = d.useM.some(Boolean); } else { d.use = set.has(d.id); delete d.useM; } });
       S.activePreset = p.id; save(); renderDevices(); renderPresets(); recalc();
     };
     b.oncontextmenu = (e) => { e.preventDefault(); presetMenu(i); };
@@ -659,7 +719,7 @@ function renderPresets() {
 function presetMenu(i) {
   const p = S.presets[i];
   const a = prompt(`Scenario "${p.name}":\n  1 = update with current ticks\n  2 = rename\n  3 = delete`, "1");
-  if (a === "1") { p.ids = S.devices.filter(d => d.use).map(d => d.id); S.activePreset = p.id; toast("Updated"); }
+  if (a === "1") { p.ids = S.devices.filter(d => d.use).map(d => d.id); p.useM = Object.fromEntries(S.devices.filter(d => Array.isArray(d.useM)).map(d => [d.id, [...d.useM]])); S.activePreset = p.id; toast("Updated"); }
   else if (a === "2") { const n = prompt("New name", p.name); if (n) p.name = n; }
   else if (a === "3" && confirm(`Delete "${p.name}"?`)) S.presets.splice(i, 1);
   save(); renderPresets();
@@ -667,7 +727,7 @@ function presetMenu(i) {
 $("#pSave").onclick = () => {
   const n = prompt("Name this scenario (e.g. Winter – essentials)");
   if (!n) return;
-  const p = { id: uid(), name: n, ids: S.devices.filter(d => d.use).map(d => d.id) };
+  const p = { id: uid(), name: n, ids: S.devices.filter(d => d.use).map(d => d.id), useM: Object.fromEntries(S.devices.filter(d => Array.isArray(d.useM)).map(d => [d.id, [...d.useM]])) };
   S.presets.push(p); S.activePreset = p.id; save(); renderPresets();
 };
 
@@ -757,7 +817,7 @@ function solarW(m, doy, hour, wxMult) {
   return Math.min(peak * Math.sin(Math.PI * t / dl), S.s.pvMaxW);
 }
 function loadNow(m = S.s.month) {
-  const on = S.devices.filter(active);
+  const on = S.devices.filter(d => active(d, m));
   return { avg: on.reduce((a, d) => a + effAvg(d, m), 0), peak: on.reduce((a, d) => a + Math.max(+d.peak || 0, effAvg(d, m)), 0), n: on.length };
 }
 function genFuel(key) { const g = S.s.gen; return g.fuels[key || g.fuel] || g.fuels.propane; }
@@ -796,7 +856,7 @@ function simulate({ month, wxMult, gen, maxDays = 14, fuel }) {
   let e = cap * Math.min(100, Math.max(0, s.startSoc)) / 100;
   const [hh, mm] = (s.startTime || "18:00").split(":").map(Number);
   const start = hh + mm / 60, dt = 0.25;
-  const on = S.devices.filter(active);
+  const on = S.devices.filter(d => active(d, month));
   const hourAC = Array.from({ length: 24 }, (_, h) => on.reduce((a, d) => a + effAt(d, month, h), 0) + s.idleW);
   const acW = L.avg + s.idleW, dcW = acW / (s.invEff / 100);
   let genRun = false, topping = false, genH = 0, fuelUsed = 0, genKWh = 0, runtime = Infinity, minSoc = 100, shortAt = null;
@@ -921,7 +981,7 @@ function recalc() {
     const pk = d => Math.max(+d.peak || 0, effAvg(d, m));
     const grp = k => S.devices.filter(d => d.circuit === k);
     const row = (label, list, bold) => {
-      const all = list.reduce((a, d) => a + pk(d), 0), now = list.filter(active).reduce((a, d) => a + effAvg(d, m), 0);
+      const all = list.reduce((a, d) => a + pk(d), 0), now = list.filter(d => active(d, m)).reduce((a, d) => a + effAvg(d, m), 0);
       return { label, n: list.length, all, now, bold };
     };
     const fb = row("FlexBOSS21 panel", grp("flexboss")), sm = row("Smart loads", grp("smart")), nc = grp("noncrit");
