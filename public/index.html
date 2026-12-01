@@ -89,7 +89,7 @@ th,td{padding:6px 6px;border-bottom:1px solid var(--line);text-align:right}
 th:first-child,td:first-child{text-align:left}
 th{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
 tr.cur td{background:color-mix(in srgb,var(--acc) 16%,transparent);font-weight:700}
-canvas{width:100%;height:220px;display:block}
+canvas{width:100%;height:300px;display:block}
 .kv{display:grid;grid-template-columns:1fr auto;gap:4px 12px;font-size:14px}
 .kv b{font-variant-numeric:tabular-nums;text-align:right}
 .hidden{display:none!important}
@@ -201,8 +201,9 @@ canvas{width:100%;height:220px;display:block}
     <h2>Result</h2>
     <div id="warns"></div>
     <div class="kv" id="runKV"></div>
-    <canvas id="chart" width="900" height="260" style="margin-top:10px"></canvas>
-    <p class="muted" style="margin:4px 0 0"><span style="color:var(--acc)">■</span> battery %  <span style="color:var(--acc2)">■</span> solar  <span style="color:var(--bad)">—</span> load (solar &amp; load share a kW scale; top = array size)  <span style="color:var(--bad)">┄</span> reserve floor  <span style="color:var(--ok)">■</span> generator running</p>
+    <canvas id="chart" width="900" height="300" style="margin-top:10px;height:300px;touch-action:pan-y"></canvas>
+    <div id="chartTip" style="font-size:13px;min-height:2.6em;margin-top:4px"></div>
+    <p class="muted" style="margin:4px 0 0"><span style="color:var(--acc)">■</span> battery %  <span style="color:var(--acc2)">■</span> solar  <span style="color:var(--bad)">—</span> load (kW scale on the right)  <span style="color:var(--bad)">┄</span> reserve floor  <span style="color:var(--ok)">■</span> generator running (⚡ = how long, start time)</p>
   </div>
   <div class="card hidden" id="fuelCard">
     <h2>Generator by fuel</h2>
@@ -974,9 +975,16 @@ function recalc() {
   $("#monthTbl").innerHTML = tb;
 }
 
-function drawChart(res) {
+let chartState = null;
+const clockLbl = (h, withMin = true) => {
+  h = ((h % 24) + 24) % 24; const H = Math.floor(h), M = Math.round((h - H) * 60) % 60;
+  const ap = H < 12 ? "a" : "p", h12 = ((H + 11) % 12) + 1;
+  return withMin && M ? `${h12}:${String(M).padStart(2, "0")}${ap}` : `${h12}${ap}`;
+};
+const durLbl = (hrs) => { const H = Math.floor(hrs), M = Math.round((hrs - H) * 60); return H ? `${H}h${M ? " " + M + "m" : ""}` : `${M}m`; };
+function drawChart(res, hoverT) {
   const c = $("#chart"), dpr = window.devicePixelRatio || 1;
-  const w = c.clientWidth || 600, h = c.clientHeight || 220;
+  const w = c.clientWidth || 600, h = c.clientHeight || 300;
   c.width = w * dpr; c.height = h * dpr;
   const x = c.getContext("2d"); x.scale(dpr, dpr); x.clearRect(0, 0, w, h);
   const css = getComputedStyle(document.documentElement);
@@ -984,12 +992,22 @@ function drawChart(res) {
   let ser = res.series;
   const span = isFinite(res.runtime) ? Math.max(24, Math.ceil((res.runtime + 2) / 12) * 12) : Math.min(ser[ser.length - 1].t, 72);
   ser = ser.filter(p => p.t <= span);
-  const pl = 34, pr = 8, pt = 8, pb = 22, W = w - pl - pr, H = h - pt - pb;
+  const pl = 34, pr = 40, pt = 22, pb = 22, W = w - pl - pr, H = h - pt - pb;
   const X = t => pl + t / span * W, Y = v => pt + H - v / 100 * H;
   const pvMax = Math.max(1, S.s.pvKW * 1000);
-  // gen bands
+  const [hh, mm] = S.s.startTime.split(":").map(Number), st = hh + mm / 60;
+  chartState = { res, ser, span, X, pl, W, st, pvMax };
+
+  // generator runs (bands + duration labels)
+  const runs = []; let cur = null;
+  ser.forEach((p, i) => {
+    const nxt = ser[i + 1];
+    if (p.gen && nxt) { if (!cur) { cur = { a: p.t, b: nxt.t }; runs.push(cur); } else cur.b = nxt.t; }
+    else cur = null;
+  });
   x.fillStyle = col("--ok") + "33";
-  ser.forEach((p, i) => { if (p.gen && ser[i + 1]) x.fillRect(X(p.t), pt, X(ser[i + 1].t) - X(p.t) + .5, H); });
+  runs.forEach(r => x.fillRect(X(r.a), pt, Math.max(1.5, X(r.b) - X(r.a)), H));
+
   // solar area
   x.beginPath(); x.moveTo(X(0), Y(0));
   ser.forEach(p => x.lineTo(X(p.t), Y(p.pv / pvMax * 100)));
@@ -998,22 +1016,85 @@ function drawChart(res) {
   // load line (same kW scale as solar)
   x.strokeStyle = col("--bad"); x.lineWidth = 1.2; x.globalAlpha = .6; x.beginPath();
   ser.forEach((p, i) => { const yv = Y(Math.min(100, p.ld / pvMax * 100)); i ? x.lineTo(X(p.t), yv) : x.moveTo(X(p.t), yv); }); x.stroke(); x.globalAlpha = 1;
-  // grid
+  // grid + axes: battery % on the left, kW (solar/load) on the right
   x.strokeStyle = col("--line"); x.lineWidth = 1; x.fillStyle = col("--muted"); x.font = "11px system-ui";
-  [0, 25, 50, 75, 100].forEach(v => { x.beginPath(); x.moveTo(pl, Y(v)); x.lineTo(pl + W, Y(v)); x.stroke(); x.fillText(v + "%", 2, Y(v) + 4); });
-  const [hh, mm] = S.s.startTime.split(":").map(Number), st = hh + mm / 60;
+  [0, 25, 50, 75, 100].forEach(v => {
+    x.beginPath(); x.moveTo(pl, Y(v)); x.lineTo(pl + W, Y(v)); x.stroke();
+    x.textAlign = "left"; x.fillText(v + "%", 2, Y(v) + 4);
+    x.textAlign = "right"; x.fillText((pvMax * v / 100 / 1000).toFixed(pvMax >= 10000 ? 0 : 1) + "kW", w - 2, Y(v) + 4);
+  });
+  x.textAlign = "left";
   const tick = span > 96 ? 24 : span > 48 ? 12 : 6;
   for (let k = Math.ceil(st / tick) * tick - st; k <= span; k += tick) {
     const clock = (st + k) % 24, lab = clock === 0 ? "12a" : clock === 12 ? "12p" : clock < 12 ? clock + "a" : (clock - 12) + "p";
     x.fillText(lab, X(k) - 8, h - 6);
+    if (clock === 0 && k > 0) { x.save(); x.strokeStyle = col("--muted"); x.globalAlpha = .35; x.beginPath(); x.moveTo(X(k), pt); x.lineTo(X(k), pt + H); x.stroke(); x.restore(); }
   }
-  // floor
+  // reserve floor
   x.setLineDash([4, 4]); x.strokeStyle = col("--bad");
   x.beginPath(); x.moveTo(pl, Y(S.s.reservePct)); x.lineTo(pl + W, Y(S.s.reservePct)); x.stroke(); x.setLineDash([]);
-  // soc
+  // battery %
   x.strokeStyle = col("--acc"); x.lineWidth = 2.5; x.beginPath();
   ser.forEach((p, i) => i ? x.lineTo(X(p.t), Y(p.soc)) : x.moveTo(X(p.t), Y(p.soc))); x.stroke();
+
+  // labels: small pill with text
+  const placed = [];
+  const pill = (px, py, text, color, above = true, rows = 1) => {
+    x.font = "bold 11px system-ui";
+    const tw = x.measureText(text).width + 8, th = 16;
+    let bx = Math.min(Math.max(px - tw / 2, pl), pl + W - tw), by;
+    const hits = (y) => placed.some(r => bx < r.x + r.w && bx + tw > r.x && y < r.y + r.h && y + th > r.y);
+    for (let k = 0; k < rows; k++) {                     // try further rows down before giving up
+      by = (above ? py - th - 4 : py + 4) + k * (th + 3);
+      by = Math.min(Math.max(by, 2), pt + H - th);
+      if (!hits(by)) break;
+      if (k === rows - 1) return;                         // no free spot: skip it
+    }
+    placed.push({ x: bx, y: by, w: tw, h: th });
+    x.fillStyle = col("--card"); x.globalAlpha = .9; x.fillRect(bx, by, tw, th); x.globalAlpha = 1;
+    x.strokeStyle = color; x.lineWidth = 1; x.strokeRect(bx + .5, by + .5, tw - 1, th - 1);
+    x.fillStyle = color; x.fillText(text, bx + 4, by + 12);
+  };
+  const dot = (px, py, color) => { x.fillStyle = color; x.beginPath(); x.arc(px, py, 3.5, 0, 7); x.fill(); };
+  // reserve hit
+  if (isFinite(res.runtime) && res.runtime <= span) {
+    const px = X(res.runtime);
+    x.strokeStyle = col("--bad"); x.lineWidth = 1.5; x.beginPath(); x.moveTo(px, pt); x.lineTo(px, pt + H); x.stroke();
+    pill(px, Y(S.s.reservePct), `${S.s.reservePct}% at ${clockLbl(st + res.runtime)}`, col("--bad"));
+  }
+  // generator labels
+  runs.forEach(r => pill((X(r.a) + X(r.b)) / 2, pt + 16, `⚡ ${durLbl(r.b - r.a)} · ${clockLbl(st + r.a)}`, col("--ok"), true, 4));
+  // daily highs and lows (per calendar day)
+  const byDay = {};
+  ser.forEach(p => { const d = Math.floor((st + p.t) / 24); (byDay[d] = byDay[d] || []).push(p); });
+  Object.values(byDay).forEach(pts => {
+    if (pts.length < 8) return;
+    let lo = pts[0], hi = pts[0];
+    pts.forEach(p => { if (p.soc < lo.soc) lo = p; if (p.soc > hi.soc + 0.05) hi = p; });
+    dot(X(lo.t), Y(lo.soc), col("--acc"));
+    pill(X(lo.t), Y(lo.soc), `low ${Math.round(lo.soc)}% ${clockLbl(st + lo.t)}`, col("--acc"), false);
+    if (hi.soc - lo.soc > 3) { dot(X(hi.t), Y(hi.soc), col("--acc")); pill(X(hi.t), Y(hi.soc), `${Math.round(hi.soc)}% ${clockLbl(st + hi.t)}`, col("--acc")); }
+  });
+  // hover / tap readout
+  if (hoverT != null) {
+    const p = ser.reduce((a, q) => Math.abs(q.t - hoverT) < Math.abs(a.t - hoverT) ? q : a, ser[0]);
+    const px = X(p.t);
+    x.strokeStyle = col("--ink"); x.globalAlpha = .5; x.lineWidth = 1; x.beginPath(); x.moveTo(px, pt); x.lineTo(px, pt + H); x.stroke(); x.globalAlpha = 1;
+    dot(px, Y(p.soc), col("--ink"));
+    const day = Math.floor((st + p.t) / 24) + 1;
+    $("#chartTip").innerHTML = `<b>Day ${day}, ${clockLbl(st + p.t)}</b> · battery <b>${p.soc.toFixed(0)}%</b> (${(p.soc / 100 * S.s.battKWh).toFixed(1)} kWh) · solar <b>${fmtW(p.pv)}</b> · load <b>${fmtW(p.ld)}</b>${p.gen ? " · <b style='color:var(--ok)'>generator running</b>" : ""}`;
+  } else $("#chartTip").innerHTML = '<span class="muted">Tap or hover the chart for the numbers at any time.</span>';
 }
+function chartHover(ev) {
+  if (!chartState) return;
+  const r = $("#chart").getBoundingClientRect(), cx = (ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left;
+  const t = Math.max(0, Math.min(chartState.span, (cx - chartState.pl) / chartState.W * chartState.span));
+  drawChart(chartState.res, t);
+}
+$("#chart").addEventListener("mousemove", chartHover);
+$("#chart").addEventListener("touchstart", chartHover, { passive: true });
+$("#chart").addEventListener("touchmove", chartHover, { passive: true });
+$("#chart").addEventListener("mouseleave", () => chartState && drawChart(chartState.res));
 
 /* ---------------- settings ---------------- */
 function renderSettings() {
