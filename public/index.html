@@ -298,7 +298,7 @@ canvas{width:100%;height:300px;display:block}
       <button class="b" id="defSave">Save current as my defaults</button>
       <button class="b pri" id="defRestore">Restore defaults…</button>
     </div>
-    <p class="muted">Saved with your synced data, so every device shares them. On the Loads tab, a device that's been changed from its default shows ↺ to reset just that one.</p>
+    <p class="muted">Saved with your synced data, so every device shares them. On the Loads tab, a device that's been changed shows ↺ default: reset just the months you pick. In a device's "by month" grid, each changed month has its own ↺.</p>
   </div>
   <div class="card">
     <h2>Backup file</h2>
@@ -611,14 +611,16 @@ const SEASON_SETS = [
   ["Summer (Jun–Aug)", () => [5, 6, 7]], ["Fall (Sep–Nov)", () => [8, 9, 10]],
   ["Heating season (Oct–Apr)", () => [9, 10, 11, 0, 1, 2, 3]], ["All months", () => [...Array(12).keys()]],
 ];
-function askMonths(title, applyLabel, onApply, onCancel) {
-  const m = S.s.month, sel = new Set([m]);
+function askMonths(title, applyLabel, onApply, onCancel, opts = {}) {
+  const m = S.s.month, sel = new Set(opts.preset && opts.preset.length ? opts.preset : [m]);
   const box = document.createElement("div");
   box.style.cssText = "position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;padding:12px";
   box.innerHTML = `<div class="card" style="max-width:520px;width:100%;margin:0 0 env(safe-area-inset-bottom)">
     <h2 style="margin-bottom:4px">${title}</h2><p class="muted" style="margin:0 0 10px">Which months should this apply to?</p>
     <div class="seg" id="amQuick" style="margin-bottom:10px">${SEASON_SETS.map(([l], i) => `<button data-q="${i}">${l.replace("{m}", MON3[m])}</button>`).join("")}</div>
-    <div class="seg" id="amMonths" style="margin-bottom:12px">${MON3.map((n, k) => `<button data-k="${k}">${n}</button>`).join("")}</div>
+    <div class="seg" id="amMonths" style="margin-bottom:12px">${MON3.map((n, k) => `<button data-k="${k}">${n}${opts.mark && opts.mark.includes(k) ? " •" : ""}</button>`).join("")}</div>
+    ${opts.note ? `<p class="muted" style="margin:-4px 0 10px">${opts.note}</p>` : ""}
+    ${opts.extra ? `<label class="row" style="margin:0 0 12px"><input type="checkbox" id="amExtra"> ${opts.extra}</label>` : ""}
     <div class="row" style="justify-content:flex-end"><button class="b" id="amCancel">Cancel</button><button class="b pri" id="amOk">${applyLabel}</button></div></div>`;
   const paint = () => box.querySelectorAll("#amMonths button").forEach(b => b.classList.toggle("on", sel.has(+b.dataset.k)));
   box.querySelectorAll("#amQuick button").forEach(b => b.onclick = () => { sel.clear(); SEASON_SETS[+b.dataset.q][1](m).forEach(k => sel.add(k)); paint(); });
@@ -626,7 +628,11 @@ function askMonths(title, applyLabel, onApply, onCancel) {
   const close = () => box.remove();
   box.querySelector("#amCancel").onclick = () => { close(); onCancel && onCancel(); };
   box.onclick = (e) => { if (e.target === box) { close(); onCancel && onCancel(); } };
-  box.querySelector("#amOk").onclick = () => { if (!sel.size) return toast("Pick at least one month"); close(); onApply([...sel]); };
+  box.querySelector("#amOk").onclick = () => {
+    const extra = !!box.querySelector("#amExtra")?.checked;
+    if (!sel.size && !extra) return toast("Pick at least one month");
+    close(); onApply([...sel], extra);
+  };
   paint(); document.body.appendChild(box);
 }
 function effAvg(d, m) { return d.monthly && d.monthly[m] != null ? +d.monthly[m] : (+d.avg || 0); }
@@ -692,16 +698,20 @@ function renderDevices() {
     };
     if (openMonths.has(d.id) && d.monthly) {
       const g = document.createElement("div"); g.className = "mgrid";
-      g.innerHTML = MONTHS.map((m, k) => `<label class="${k === S.s.month ? "cur" : ""}">${m}<input type="number" min="0" data-k="${k}" value="${Math.round(d.monthly[k] ?? 0)}"></label>`).join("")
+      g.innerHTML = MONTHS.map((m, k) => `<label class="${k === S.s.month ? "cur" : ""}">${m}${monthDiff(d, k) ? ` <a href="#" data-rk="${k}" title="Reset ${m} to default (${Math.round(effAvg(defOf(d), k))} W, ${usesIn(defOf(d), k) ? "on" : "off"})" style="color:var(--acc);text-decoration:none">↺</a>` : ""}<input type="number" min="0" data-k="${k}" value="${Math.round(d.monthly[k] ?? 0)}"></label>`).join("")
         + `<button class="b dg" style="grid-column:1/-1;justify-self:start;font-size:12px">Use one value all year</button>`;
+      g.querySelectorAll("[data-rk]").forEach(a => a.onclick = (ev) => { ev.preventDefault(); resetMonths(d, [+a.dataset.rk]); save(); renderDevices(); recalc(); toast(`${MONTHS[+a.dataset.rk]} reset`); });
       g.querySelectorAll("input").forEach(inp => inp.oninput = () => { setMonthAvg(d, +inp.dataset.k, +inp.value || 0); if (+inp.dataset.k === S.s.month) av.value = inp.value; save(); recalc(); });
       g.querySelector("button").onclick = () => { d.avg = Math.round(effAvg(d, S.s.month)); delete d.monthly; delete d.hourly; openMonths.delete(d.id); save(); renderDevices(); recalc(); };
       r.appendChild(g);
     }
     pk.oninput = () => { d.peak = +pk.value || 0; save(); recalc(); };
     r.querySelector(".defbtn")?.addEventListener("click", () => {
-      const def = S.myDefaults.devices.find(x => x.id === d.id);
-      if (confirm(`Reset "${d.name}" to your saved default?`)) { S.devices[i] = JSON.parse(JSON.stringify(def)); save(); renderDevices(); recalc(); }
+      const dm = diffMonths(d), g = globalDiff(d), def = defOf(d);
+      askMonths(`Reset to default: ${esc(d.name)}`, "Reset", (months, extra) => { resetMonths(d, months, extra); save(); renderDevices(); recalc(); toast("Reset"); }, null,
+        { preset: dm, mark: dm,
+          note: dm.length ? `• = months that differ from your default (${monthsText(MON3.map((_, k) => dm.includes(k)))}). Only the months you pick are reset; the rest stay as they are.` : "No months differ; only the name / peak / circuit do.",
+          extra: g ? `Also reset name, peak and circuit <span class="muted">(default: ${esc(def.name)}, ${def.peak} W peak, ${CIRCUITS[def.circuit || guessCircuit(def)][0]})</span>` : "" });
     });
     r.querySelector(".delbtn").onclick = () => { if (confirm(`Delete "${d.name}"?`)) { S.devices.splice(i, 1); save(); renderDevices(); recalc(); } };
     L.appendChild(r);
@@ -1222,11 +1232,25 @@ $("#imp").onchange = async e => {
   } catch (err) { alert("Couldn't import: " + err.message); }
 };
 /* ---------------- my defaults ---------------- */
-const DEF_FIELDS = ["name", "avg", "peak", "use", "useM", "circuit", "monthly"];
-function defDiff(d) {
-  const def = S.myDefaults && S.myDefaults.devices && S.myDefaults.devices.find(x => x.id === d.id);
+const defOf = (d) => S.myDefaults && S.myDefaults.devices && S.myDefaults.devices.find(x => x.id === d.id);
+function monthDiff(d, k, def = defOf(d)) {
   if (!def) return false;
-  return DEF_FIELDS.some(k => JSON.stringify(d[k] ?? null) !== JSON.stringify(def[k] ?? null));
+  return Math.round(effAvg(d, k)) !== Math.round(effAvg(def, k)) || usesIn(d, k) !== usesIn(def, k)
+    || JSON.stringify(d.hourly?.[k] ?? null) !== JSON.stringify(def.hourly?.[k] ?? null);
+}
+const globalDiff = (d, def = defOf(d)) => !!def && ["name", "peak", "circuit"].some(f => JSON.stringify(d[f] ?? null) !== JSON.stringify(def[f] ?? null));
+const diffMonths = (d) => [...Array(12).keys()].filter(k => monthDiff(d, k));
+function defDiff(d) { const def = defOf(d); return !!def && (globalDiff(d, def) || diffMonths(d).length > 0); }
+function resetMonths(d, months, alsoGlobal) {
+  const def = defOf(d); if (!def) return;
+  months.forEach(k => {
+    if (d.monthly || def.monthly) { if (!d.monthly) d.monthly = Array(12).fill(+d.avg || 0); d.monthly[k] = effAvg(def, k); }
+    else d.avg = def.avg;
+    if (def.hourly) { if (!d.hourly) d.hourly = def.hourly.map(r => r.map(() => 0)); d.hourly[k] = [...def.hourly[k]]; }
+    else if (d.hourly) d.hourly[k] = Array(24).fill(effAvg(def, k));
+    setUse(d, [k], usesIn(def, k));
+  });
+  if (alsoGlobal) ["name", "peak", "circuit"].forEach(f => d[f] = JSON.parse(JSON.stringify(def[f])));
 }
 function snapshotDefaults() {
   const c = JSON.parse(JSON.stringify({ devices: S.devices, presets: S.presets, s: S.s, checklists: S.checklists }));
