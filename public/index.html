@@ -250,6 +250,9 @@ canvas{width:100%;height:300px;display:block}
       <label>Max charge rate from gen (W)<input type="number" data-s="genChgW"></label>
       <label>Start when battery ≤ (%)<input type="number" data-s="genStart"></label>
       <label>Stop when battery ≥ (%)<input type="number" data-s="genStop"></label>
+      <label>Allowed to run from (hour, 0–23)<input type="number" min="0" max="23" data-s="genFrom"></label>
+      <label>Allowed to run until (hour, 0–24)<input type="number" min="0" max="24" data-s="genTo"></label>
+      <label>Top up before quiet hours<select id="genTopUp"><option value="1">Yes – charge enough in the evening to last the night</option><option value="0">No</option></select></label>
       <label>Fuel use at full load (× the 25% figure)<input type="number" step="0.1" id="genFullMult"></label>
       <label>Max generator load (% of running watts)<input type="number" min="25" max="100" id="genMaxLoad"></label>
     </div>
@@ -430,7 +433,7 @@ function defaults() {
       battKWh: 32, reservePct: 10, battV: 51.2, maxAmps: 90, invMaxW: 16000, invEff: 94, idleW: 60,
       pvKW: 10, derate: 80, pvMaxW: 16000, lat: 47.92,
       psh: [2.6, 3.5, 4.4, 5.4, 6.1, 6.6, 6.9, 6.2, 4.9, 3.6, 2.4, 2.0],
-      genChgW: 6000, genStart: 25, genStop: 80,
+      genChgW: 6000, genStart: 25, genStop: 80, genFrom: 7, genTo: 22, genTopUp: true,
       gen: {
         model: "Champion 11000W tri-fuel inverter (201423)", fuel: "propane", fullMult: 2.4, maxLoadPct: 80,
         // running watts from Champion's spec sheet; fuel/h at 25% load from Champion's run times
@@ -796,7 +799,13 @@ function simulate({ month, wxMult, gen, maxDays = 14, fuel }) {
   const on = S.devices.filter(active);
   const hourAC = Array.from({ length: 24 }, (_, h) => on.reduce((a, d) => a + effAt(d, month, h), 0) + s.idleW);
   const acW = L.avg + s.idleW, dcW = acW / (s.invEff / 100);
-  let genRun = false, genH = 0, fuelUsed = 0, genKWh = 0, runtime = Infinity, minSoc = 100;
+  let genRun = false, topping = false, genH = 0, fuelUsed = 0, genKWh = 0, runtime = Infinity, minSoc = 100, shortAt = null;
+  const gFrom = +s.genFrom || 0, gTo = s.genTo === undefined ? 24 : +s.genTo;
+  const allowedAt = (h) => gFrom === gTo || (gFrom < gTo ? h >= gFrom && h < gTo : h >= gFrom || h < gTo);
+  const effI = s.invEff / 100, lim = G.runW * Math.min(100, S.s.gen.maxLoadPct ?? 100) / 100;
+  // battery energy needed from hour h until the generator is next allowed (no solar overnight)
+  const quietNeed = (h) => { let need = 0, k = h; for (let n = 0; n < 96 && !allowedAt(k % 24); n++, k += 0.25) need += hourAC[Math.floor(k % 24)] / effI * 0.25 / 1000; return need; };
+  const needAtClose = quietNeed(gTo % 24);
   const series = [];
   const steps = maxDays * 24 / dt;
   for (let i = 0; i <= steps; i++) {
@@ -805,8 +814,21 @@ function simulate({ month, wxMult, gen, maxDays = 14, fuel }) {
     const ldAC = hourAC[Math.floor(hour)], ldDC = ldAC / (s.invEff / 100);
     const soc = e / cap * 100;
     if (gen) {
-      if (!genRun && soc <= s.genStart) genRun = true;
-      if (genRun && soc >= s.genStop) genRun = false;
+      const ok = allowedAt(hour);
+      if (!ok) { genRun = false; topping = false; }
+      else {
+        if (!genRun && soc <= s.genStart) genRun = true;
+        if (genRun && !topping && soc >= s.genStop) genRun = false;
+        // evening top-up: make sure the battery can last until the generator is allowed again
+        if (s.genTopUp !== false && gFrom !== gTo) {
+          const hrsLeft = ((gTo - hour) % 24 + 24) % 24;
+          let ldLeft = 0; for (let k = 0; k < hrsLeft; k += 0.25) ldLeft += hourAC[Math.floor((hour + k) % 24)] / effI * 0.25 / 1000;
+          const want = (needAtClose + ldLeft) * 1.1 + floor;              // 10% margin
+          const chgKW = Math.max(0.1, Math.min(lim - ldAC, s.genChgW)) * 0.92 / 1000;
+          if (e < want && hrsLeft <= (want - e) / chgKW + 0.5) { genRun = true; topping = true; }
+          if (topping && e >= cap * 0.995) { topping = false; genRun = false; }   // otherwise keep running until quiet hours start
+        }
+      }
     }
     series.push({ t, soc, pv, ld: ldAC, gen: genRun });
     minSoc = Math.min(minSoc, soc);
@@ -814,7 +836,6 @@ function simulate({ month, wxMult, gen, maxDays = 14, fuel }) {
     if (i === steps) break;
     let dE;
     if (genRun) {
-      const lim = G.runW * Math.min(100, S.s.gen.maxLoadPct ?? 100) / 100;
       const chgIn = Math.max(0, Math.min(lim - ldAC, s.genChgW, (cap - e) * 1000 / dt / 0.92));
       const out = Math.min(G.runW, ldAC + chgIn);
       dE = (pv * 0.96 + chgIn * 0.92) * dt / 1000;
@@ -825,9 +846,10 @@ function simulate({ month, wxMult, gen, maxDays = 14, fuel }) {
     }
     const before = e;
     e = Math.min(cap, e + dE);
+    if (gen && e < floor) { if (shortAt === null) shortAt = t; e = floor; }   // load not covered (overnight, generator not allowed)
     if (!gen && e < floor) { runtime = t + dt * (before - floor) / (before - e); e = floor; series.push({ t: runtime, soc: s.reservePct, pv, ld: ldAC, gen: false }); break; }
   }
-  return { runtime, series, genH, fuelUsed, genKWh, fuel: G, days: maxDays, minSoc, acW, dcW, L, hourAC };
+  return { runtime, series, genH, fuelUsed, genKWh, fuel: G, days: maxDays, minSoc, acW, dcW, L, hourAC, shortAt };
 }
 
 /* ---------------- runtime UI ---------------- */
@@ -855,6 +877,7 @@ $("#genFuel").onchange = e => { S.s.gen.fuel = e.target.value; save(); recalc();
 function renderGenSettings() {
   const g = S.s.gen;
   $("#genFuel").innerHTML = Object.entries(g.fuels).map(([k, f]) => `<option value="${k}" ${k === g.fuel ? "selected" : ""}>${esc(f.name)}</option>`).join("");
+  $("#genTopUp").value = S.s.genTopUp === false ? "0" : "1";
   $("#genModel").value = g.model; $("#genFullMult").value = g.fullMult; $("#genMaxLoad").value = g.maxLoadPct ?? 100;
   $("#genFuelTbl").innerHTML = `<tr><th>Fuel</th><th>Running W</th><th>Fuel/h at 25%</th><th>Unit</th><th>Tank</th></tr>` +
     Object.entries(g.fuels).map(([k, f]) => `<tr><td>${esc(f.name)}</td>
@@ -865,6 +888,7 @@ function renderGenSettings() {
   document.querySelectorAll("#genFuelTbl input").forEach(el => el.oninput = () => { g.fuels[el.dataset.f][el.dataset.k] = +el.value || 0; save(); recalc(); });
 }
 $("#genMaxLoad").oninput = e => { S.s.gen.maxLoadPct = Math.min(100, Math.max(25, +e.target.value || 80)); save(); recalc(); };
+$("#genTopUp").onchange = e => { S.s.genTopUp = e.target.value === "1"; save(); recalc(); };
 $("#genModel").oninput = e => { S.s.gen.model = e.target.value; save(); };
 $("#genFullMult").oninput = e => { S.s.gen.fullMult = Math.max(1, +e.target.value || 1); save(); recalc(); };
 
@@ -922,6 +946,7 @@ function recalc() {
   if (L.peak > s.invMaxW) W.push(["", `Worst case: if every ticked device hit its highest recorded draw at the same moment, that's ${fmtW(L.peak)} — over the ${fmtW(s.invMaxW)} inverter limit. Unlikely, but avoid running big heaters/ovens/dryer together.`]);
   if (noGen.dcW > battMaxW) W.push(["bad", `Average draw ${fmtW(noGen.dcW)} from the battery is over your ${s.maxAmps} A cap (${fmtW(battMaxW)}).`]);
   else if (L.peak / (s.invEff / 100) > battMaxW) W.push(["", `Short peaks (oven, dryer, water heater elements) can pull more than your ${s.maxAmps} A battery cap (${fmtW(battMaxW)}) at night. Normal average draw is fine.`]);
+  if (s.genOn && res.shortAt !== null) W.push(["bad", `Even with the generator, the battery reaches ${s.reservePct}% around ${clockLbl(+s.startTime.split(":")[0] + +s.startTime.split(":")[1] / 60 + res.shortAt)} (day ${Math.floor(((+s.startTime.split(":")[0]) + res.shortAt) / 24) + 1}) because the generator isn't allowed to run then (${clockLbl(s.genTo)}–${clockLbl(s.genFrom)}). Use less overnight, allow earlier/later hours, or a bigger battery.`]);
   if (s.genOn && genFuel().runW < noGen.acW) W.push(["bad", `On ${genFuel().name.toLowerCase()} the generator (${fmtW(genFuel().runW)}) can't carry the ${fmtW(noGen.acW)} load by itself.`]);
   if (L.n === 0) W.push(["", "No devices ticked on the Loads tab."]);
   $("#warns").innerHTML = W.map(([c, t]) => `<div class="warn ${c}">${t}</div>`).join("");
