@@ -113,7 +113,7 @@ canvas{width:100%;height:220px;display:block}
 <body>
 <header>
   <div class="sum">
-    <div class="stat"><span>Load</span><b id="sLoad">–</b></div>
+    <div class="stat"><span>House load</span><b id="sLoad">–</b></div>
     <div class="stat"><span>Battery</span><b id="sBatt">–</b></div>
     <div class="stat"><span>Solar today</span><b id="sSolar">–</b></div>
     <div class="stat big"><span>Est. runtime</span><b id="sRun">–</b></div>
@@ -240,7 +240,7 @@ canvas{width:100%;height:220px;display:block}
     </div>
     <h3>Average sun hours per day by month (kWh per kW of panels, clear-to-average sky)</h3>
     <div class="grid" id="pshGrid" style="grid-template-columns:repeat(auto-fill,minmax(80px,1fr))"></div>
-    <p class="muted">Starting values are rough estimates for Grand Forks at a 40° tilt. Replace them with your PVWatts / design numbers if you have them.</p>
+    <p class="muted">Starting values match the Battery Backup Planner (Grand Forks, based on NREL PVWatts: Jan 2.6 … Jul 6.9 … Dec 2.0). Replace them with your own PVWatts numbers if you have them.</p>
   </div>
   <div class="card">
     <h2>Generator</h2>
@@ -428,7 +428,7 @@ function defaults() {
     s: {
       battKWh: 32, reservePct: 10, battV: 51.2, maxAmps: 90, invMaxW: 16000, invEff: 94, idleW: 60,
       pvKW: 10, derate: 80, pvMaxW: 16000, lat: 47.92,
-      psh: [2.8, 3.8, 4.7, 5.3, 5.7, 5.9, 6.1, 5.8, 5.0, 3.9, 2.6, 2.2],
+      psh: [2.6, 3.5, 4.4, 5.4, 6.1, 6.6, 6.9, 6.2, 4.9, 3.6, 2.4, 2.0],
       genChgW: 6000, genStart: 25, genStop: 80,
       gen: {
         model: "Champion 11000W tri-fuel inverter (201423)", fuel: "propane", fullMult: 2.4, maxLoadPct: 80,
@@ -861,9 +861,10 @@ function recalc() {
   // load summary on loads tab
   $("#loadKV").innerHTML = `
     <span>Devices on</span><b>${L.n}</b>
-    <span>Running load (avg)</span><b>${fmtW(L.avg)}</b>
+    <span>House load (avg, ticked devices)</span><b>${fmtW(L.avg)}</b>
+    <span>From the battery (+ inverter idle &amp; losses)</span><b>${fmtW((L.avg + s.idleW) / (s.invEff / 100))}</b>
     <span>Worst case if all peak at once</span><b>${fmtW(L.peak)}</b>
-    <span>Energy per day</span><b>${(L.avg * 24 / 1000).toFixed(1)} kWh</b>
+    <span>House energy per day</span><b>${(L.avg * 24 / 1000).toFixed(1)} kWh</b>
     ${S.ref && S.ref.wholeHouse ? `<span>Whole house normally (${MONTHS[S.s.month]}, Emporia)</span><b>${fmtW(S.ref.wholeHouse[S.s.month])}</b>` : ""}`;
 
   // FlexBOSS21 output summary
@@ -903,11 +904,12 @@ function recalc() {
   // result kv
   const usable = s.battKWh * (s.startSoc - s.reservePct) / 100;
   let kv = `
-    <span>Load incl. inverter idle &amp; losses</span><b>${fmtW(noGen.dcW)}</b>
+    <span>House load (ticked devices)</span><b>${fmtW(noGen.L.avg)}</b>
+    <span>From the battery (+ ${fmtW(s.idleW)} inverter idle, ${s.invEff}% efficiency)</span><b>${fmtW(noGen.dcW)}</b>
     <span>Usable battery (from ${s.startSoc}% to ${s.reservePct}%)</span><b>${usable.toFixed(1)} kWh</b>
     <span>Battery only, no sun</span><b>${fmtH(usable * 1000 / noGen.dcW)}</b>
     <span>Solar per day (${MONTHS[m]}, ${s.wxSel.toLowerCase()})</span><b>${solarDay.toFixed(1)} kWh</b>
-    <span>Load per day</span><b>${loadDay.toFixed(1)} kWh</b>
+    <span>From the battery per day</span><b>${loadDay.toFixed(1)} kWh</b>
     <span>Daily shortfall</span><b>${loadDay > solarDay * 0.96 ? (loadDay - solarDay * 0.96).toFixed(1) + " kWh" : "none"}</b>
     <span><b style="text-align:left">Runtime with solar</b></span><b style="color:var(--acc);font-size:18px">${isFinite(noGen.runtime) ? fmtH(noGen.runtime) : "14+ days (low " + Math.round(noGen.minSoc) + "%)"}</b>`;
   if (isFinite(noGen.runtime)) {
@@ -938,7 +940,7 @@ function recalc() {
   drawChart(res);
 
   // month table
-  let tb = `<tr><th>Month</th><th>Solar/day</th><th>Load/day</th><th>Runtime</th></tr>`;
+  let tb = `<tr><th>Month</th><th>Solar/day</th><th>From battery/day</th><th>Runtime</th></tr>`;
   for (let i = 0; i < 12; i++) {
     const r = i === m ? noGen : simulate({ month: i, wxMult: wm, gen: false });
     const sd = solarDayKWh(i, wm);
