@@ -292,6 +292,15 @@ canvas{width:100%;height:300px;display:block}
     <p class="muted">Saved on this device only. Auto follows the phone or computer's own light/dark setting.</p>
   </div>
   <div class="card">
+    <h2>My defaults</h2>
+    <p class="muted" id="defInfo"></p>
+    <div class="row" style="flex-wrap:wrap">
+      <button class="b" id="defSave">Save current as my defaults</button>
+      <button class="b pri" id="defRestore">Restore defaults…</button>
+    </div>
+    <p class="muted">Saved with your synced data, so every device shares them. On the Loads tab, a device that's been changed from its default shows ↺ to reset just that one.</p>
+  </div>
+  <div class="card">
     <h2>Backup file</h2>
     <p class="muted">Every device also keeps its own copy, so the app works with no network. A backup file is a manual way to copy everything between devices.</p>
     <div class="row" style="flex-wrap:wrap">
@@ -649,6 +658,7 @@ function renderDevices() {
         <div class="row" style="gap:8px;margin-top:3px;flex-wrap:wrap">
           <select class="circ" style="border-color:${CIRCUITS[d.circuit][1]};color:${CIRCUITS[d.circuit][1]}">${Object.entries(CIRCUITS).map(([k, [n]]) => `<option value="${k}" ${k === d.circuit ? "selected" : ""}>${n}</option>`).join("")}</select>
           <button class="mbtn">${d.hourly ? "📈 by month + hour ▾" : d.monthly ? "📅 by month ▾" : "＋ set by month"}</button>
+          ${defDiff(d) ? `<button class="mbtn defbtn" title="Reset this device to your saved default" style="color:var(--acc)">↺ default</button>` : ""}
           ${Array.isArray(d.useM) ? `<span style="font-size:11px;font-weight:600;color:var(--acc)">on ${monthsText(d.useM)}</span>` : ""}
         </div></div>
       <input type="number" min="0" value="${Math.round(effAvg(d, S.s.month))}">
@@ -689,6 +699,10 @@ function renderDevices() {
       r.appendChild(g);
     }
     pk.oninput = () => { d.peak = +pk.value || 0; save(); recalc(); };
+    r.querySelector(".defbtn")?.addEventListener("click", () => {
+      const def = S.myDefaults.devices.find(x => x.id === d.id);
+      if (confirm(`Reset "${d.name}" to your saved default?`)) { S.devices[i] = JSON.parse(JSON.stringify(def)); save(); renderDevices(); recalc(); }
+    });
     r.querySelector(".delbtn").onclick = () => { if (confirm(`Delete "${d.name}"?`)) { S.devices.splice(i, 1); save(); renderDevices(); recalc(); } };
     L.appendChild(r);
   });
@@ -1207,6 +1221,51 @@ $("#imp").onchange = async e => {
     S = normalize(d); save(); renderAll(); toast("Imported");
   } catch (err) { alert("Couldn't import: " + err.message); }
 };
+/* ---------------- my defaults ---------------- */
+const DEF_FIELDS = ["name", "avg", "peak", "use", "useM", "circuit", "monthly"];
+function defDiff(d) {
+  const def = S.myDefaults && S.myDefaults.devices && S.myDefaults.devices.find(x => x.id === d.id);
+  if (!def) return false;
+  return DEF_FIELDS.some(k => JSON.stringify(d[k] ?? null) !== JSON.stringify(def[k] ?? null));
+}
+function snapshotDefaults() {
+  const c = JSON.parse(JSON.stringify({ devices: S.devices, presets: S.presets, s: S.s, checklists: S.checklists }));
+  delete c.s.month;
+  Object.values(c.checklists).forEach(gs => gs.forEach(g => g.tasks.forEach(t => t.done = false)));
+  return { saved: new Date().toISOString(), device: (typeof SM !== "undefined" && SM.device) || "", ...c };
+}
+function renderDefaults() {
+  const d = S.myDefaults;
+  $("#defInfo").textContent = d ? `Saved ${new Date(d.saved).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}${d.device ? " from " + d.device : ""}: ${d.devices.length} devices, battery ${d.s.battKWh} kWh, solar ${d.s.pvKW} kW.` : "No defaults saved yet.";
+  $("#defRestore").disabled = !d;
+}
+$("#defSave").onclick = () => {
+  if (S.myDefaults && !confirm("Replace your saved defaults with how everything is set right now?")) return;
+  S.myDefaults = snapshotDefaults(); save(); renderDefaults(); renderDevices(); toast("Defaults saved");
+};
+$("#defRestore").onclick = () => {
+  const d = S.myDefaults; if (!d) return;
+  const box = document.createElement("div");
+  box.style.cssText = "position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;padding:12px";
+  box.innerHTML = `<div class="card" style="max-width:480px;width:100%">
+    <h2>Restore defaults</h2><p class="muted" style="margin:0 0 10px">Bring back what you saved ${new Date(d.saved).toLocaleDateString()}. Anything not ticked stays as it is now.</p>
+    <label class="row" style="margin:8px 0"><input type="checkbox" id="rdL" checked> Loads &amp; scenarios <span class="muted">(watts, on/off by month, circuits)</span></label>
+    <label class="row" style="margin:8px 0"><input type="checkbox" id="rdS" checked> Settings <span class="muted">(battery, solar, generator, sky…)</span></label>
+    <label class="row" style="margin:8px 0"><input type="checkbox" id="rdC"> Checklists <span class="muted">(steps; ticks cleared)</span></label>
+    <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="b" id="rdNo">Cancel</button><button class="b pri" id="rdGo">Restore</button></div></div>`;
+  document.body.appendChild(box);
+  const close = () => box.remove();
+  box.querySelector("#rdNo").onclick = close; box.onclick = e => { if (e.target === box) close(); };
+  box.querySelector("#rdGo").onclick = () => {
+    const c = JSON.parse(JSON.stringify(d));
+    if (box.querySelector("#rdL").checked) { S.devices = c.devices; S.presets = c.presets; S.activePreset = null; }
+    if (box.querySelector("#rdS").checked) { const m = S.s.month; S.s = c.s; S.s.month = m; }
+    if (box.querySelector("#rdC").checked) S.checklists = c.checklists;
+    S = normalize(S); S.s.month = new Date().getMonth();
+    close(); save(); renderAll(); toast("Defaults restored");
+  };
+};
+
 $("#wipe").onclick = () => { if (confirm("Erase your checklist, devices and settings on this device and start over?")) { S = defaults(); save(); renderAll(); } };
 
 document.getElementById("themeSeg").innerHTML = Object.entries(THEMES).map(([k, [ic, n]]) => `<button data-t="${k}">${ic} ${n}</button>`).join("");
@@ -1215,6 +1274,7 @@ document.getElementById("themeBtn").onclick = () => applyTheme({ auto: "light", 
 matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => { if (theme === "auto") applyTheme("auto"); });
 applyTheme(theme);
 function renderAll() {
+  renderDefaults();
   renderGenSettings(); renderChecklist(); renderDevices(); renderPresets(); renderRuntimeControls(); renderSettings(); recalc(); }
 renderAll();
 window.addEventListener("resize", () => { if ($("#tab-runtime").classList.contains("on")) recalc(); });
