@@ -55,6 +55,18 @@ The server can also be the sync target (**Settings → Sync with: My server**), 
 
 ## Backups
 
+### Backups only (app stays on GitHub Pages)
+
+The web server doesn't need to run; the backup uses a throwaway container. On the Docker host, set `GITHUB_TOKEN` (fine-grained, **Contents: Read** on `outage-planner-data` only) and `BACKUP_PASSPHRASE` in nano, then it builds, runs one backup to prove it works, and adds the nightly cron:
+
+```
+cd /root && git clone https://github.com/matt-opsahl/outage-planner.git && cd /root/outage-planner && cp .env.example .env && nano .env && docker compose build && chmod +x ops/state-backup.sh && ops/state-backup.sh && (crontab -l 2>/dev/null | grep -v outage-planner/ops/state-backup.sh; echo "25 4 * * * /root/outage-planner/ops/state-backup.sh >> /var/log/outage-planner-backup.log 2>&1") | crontab -
+```
+
+Updates: `cd /root/outage-planner && git pull && docker compose build`
+
+### How it works
+
 `ops/state-backup.sh` takes the planner data (from the GitHub data repo when `GITHUB_TOKEN` is set, otherwise the server's `data/state.json`), encrypts it with `BACKUP_PASSPHRASE` and copies it to `onedrive:claude/outage-planner-backups` (30 days kept). `GITHUB_TOKEN` here only needs **Contents: Read** on `outage-planner-data`. Add to `crontab -e`:
 
 ```

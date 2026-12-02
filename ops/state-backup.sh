@@ -24,11 +24,18 @@ mkdir -p "$BACKUP_DIR"
 umask 077
 
 compose() { docker compose -f "$COMPOSE_FILE" "$@"; }
+# Use the running container if the web server is up; otherwise a throwaway one
+# (the app itself is on GitHub Pages, so the server doesn't have to be running).
+if [ -n "$(compose ps -q --status running outage-planner 2>/dev/null)" ]; then
+  node_in() { compose exec -T outage-planner node "$@"; }
+else
+  node_in() { compose run --rm -T --no-deps outage-planner node "$@"; }
+fi
 trap 'rm -f "$OUT"' ERR
 
-compose exec -T outage-planner node server/snapshot.mjs \
+node_in server/snapshot.mjs \
   | gzip \
-  | compose exec -T outage-planner node server/backup-crypto.mjs encrypt \
+  | node_in server/backup-crypto.mjs encrypt \
   > "$OUT"
 
 if [ ! -s "$OUT" ]; then
@@ -37,7 +44,7 @@ if [ ! -s "$OUT" ]; then
 fi
 
 # Prove it opens with the current passphrase before it leaves this machine.
-compose exec -T outage-planner node server/backup-crypto.mjs decrypt < "$OUT" | gunzip -t
+node_in server/backup-crypto.mjs decrypt < "$OUT" | gunzip -t
 
 rclone copy "$OUT" "$RCLONE_REMOTE/"
 
