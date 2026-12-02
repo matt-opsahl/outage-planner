@@ -145,6 +145,7 @@ canvas{width:100%;height:300px;display:block}
   <div id="ckGroups"></div>
   <div class="card noprint hidden" id="ckAddGroup">
     <div class="row"><input id="newGroup" placeholder="New section name" style="flex:1"><button class="b" id="addGroupBtn">Add section</button></div>
+    <div class="row" style="margin-top:10px;flex-wrap:wrap"><span class="muted" style="flex:1">Copy this whole season's list to other seasons (or use ⧉ on a section or step).</span><button class="b" id="copyAllBtn">⧉ Copy list to…</button></div>
     <div class="row" style="margin-top:10px;flex-wrap:wrap"><span class="muted">Replace this season's list with a copy of:</span><select id="copyFrom"></select><button class="b" id="copyBtn">Copy</button></div>
   </div>
 </section>
@@ -526,6 +527,68 @@ $("#copyBtn").onclick = () => {
   S.checklists[curSeason] = JSON.parse(JSON.stringify(S.checklists[from])).map(g => ({ ...g, id: uid(), tasks: g.tasks.map(t => ({ ...t, id: uid(), done: false })) }));
   save(); renderChecklist();
 };
+// --- copy sections / steps to other seasons (merges: matching section names are reused, duplicate steps skipped)
+const SNAME = k => SEASONS.find(x => x[0] === k)[1];
+function askSeasons(title, what, onApply, opts = {}) {
+  const sel = new Set();
+  const box = document.createElement("div");
+  box.style.cssText = "position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;padding:12px";
+  box.innerHTML = `<div class="card" style="max-width:520px;width:100%">
+    <h2 style="margin-bottom:4px">${title}</h2><p class="muted" style="margin:0 0 10px">${what}</p>
+    <div class="seg" id="asS" style="margin-bottom:10px">${SEASONS.filter(([k]) => k !== curSeason).map(([k, n, r]) => `<button data-k="${k}">${n} <span style="opacity:.6;font-size:11px">${r}</span></button>`).join("")}<button data-k="*">All other seasons</button></div>
+    ${opts.replace ? `<label class="row" style="margin:0 0 12px"><input type="checkbox" id="asRep"> Replace their lists instead of adding to them</label>` : ""}
+    <p class="muted" style="margin:0 0 12px">Sections with the same name are combined; steps already there are skipped. Copies start unchecked.</p>
+    <div class="row" style="justify-content:flex-end"><button class="b" id="asCancel">Cancel</button><button class="b pri" id="asOk">Copy</button></div></div>`;
+  const others = SEASONS.map(x => x[0]).filter(k => k !== curSeason);
+  const paint = () => box.querySelectorAll("#asS button").forEach(b => b.classList.toggle("on", b.dataset.k === "*" ? sel.size === others.length : sel.has(b.dataset.k)));
+  box.querySelectorAll("#asS button").forEach(b => b.onclick = () => {
+    const k = b.dataset.k;
+    if (k === "*") { if (sel.size === others.length) sel.clear(); else others.forEach(x => sel.add(x)); }
+    else sel.has(k) ? sel.delete(k) : sel.add(k);
+    paint();
+  });
+  const close = () => box.remove();
+  box.querySelector("#asCancel").onclick = close;
+  box.onclick = e => { if (e.target === box) close(); };
+  box.querySelector("#asOk").onclick = () => {
+    if (!sel.size) return toast("Pick at least one season");
+    const rp = !!box.querySelector("#asRep")?.checked;
+    if (rp && !confirm(`Replace the ${[...sel].map(SNAME).join(", ")} list${sel.size > 1 ? "s" : ""}? Their current steps will be removed.`)) return;
+    close(); onApply([...sel], rp);
+  };
+  paint(); document.body.appendChild(box);
+}
+const norm = x => (x || "").trim().toLowerCase();
+function copyInto(season, g, tasks) {        // returns number of steps added
+  const L = S.checklists[season] || (S.checklists[season] = []);
+  let tg = L.find(x => norm(x.name) === norm(g.name));
+  if (!tg) { tg = { id: uid(), name: g.name, tasks: [] }; L.push(tg); }
+  let n = 0;
+  tasks.forEach(t => { if (!tg.tasks.some(x => norm(x.text) === norm(t.text))) { tg.tasks.push({ ...JSON.parse(JSON.stringify(t)), id: uid(), done: false }); n++; } });
+  return n;
+}
+function copyDone(targets, n, extra = "") {
+  save(); renderChecklist();
+  toast(`${n ? `Copied ${n} step${n === 1 ? "" : "s"}` : "Nothing new to copy"} to ${targets.map(SNAME).join(", ")}${extra}`);
+}
+function copySection(g) {
+  askSeasons(`Copy "${esc(g.name)}"`, `Copy this section (${g.tasks.length} step${g.tasks.length === 1 ? "" : "s"}) to:`, ts => {
+    let n = 0; ts.forEach(k => n += copyInto(k, g, g.tasks)); copyDone(ts, n);
+  });
+}
+function copyTask(g, t) {
+  askSeasons("Copy step", `"${esc(t.text)}" → the "${esc(g.name)}" section of:`, ts => {
+    let n = 0; ts.forEach(k => n += copyInto(k, g, [t])); copyDone(ts, n);
+  });
+}
+$("#copyAllBtn").onclick = () => {
+  const gs = groups(), nt = gs.reduce((a, g) => a + g.tasks.length, 0);
+  askSeasons(`Copy the ${SNAME(curSeason)} list`, `Copy all ${gs.length} sections (${nt} steps) to:`, (ts, rp) => {
+    let n = 0;
+    ts.forEach(k => { if (rp) S.checklists[k] = []; gs.forEach(g => n += copyInto(k, g, g.tasks)); });
+    copyDone(ts, n, rp ? " (replaced)" : "");
+  }, { replace: true });
+};
 let editMode = false;
 function renderChecklist() {
   renderSeasons();
@@ -536,19 +599,20 @@ function renderChecklist() {
     const c = document.createElement("div");
     c.className = "card";
     c.innerHTML = `<h2>${editMode ? `<input class="gname" value="${esc(g.name)}" style="flex:1">` : esc(g.name)}<span class="sp"></span>
-      ${editMode ? `<button class="i" data-a="gup" title="Move up">↑</button><button class="i" data-a="gdel" title="Delete section">🗑</button>` : ""}</h2>`;
+      ${editMode ? `<button class="i" data-a="gcp" title="Copy section to other seasons">⧉</button><button class="i" data-a="gup" title="Move up">↑</button><button class="i" data-a="gdel" title="Delete section">🗑</button>` : ""}</h2>`;
     g.tasks.forEach((t, ti) => {
       total++; if (t.done) done++;
       const r = document.createElement("div");
       r.className = "task" + (t.done ? " done" : "");
       r.innerHTML = `<input type="checkbox" ${t.done ? "checked" : ""}>
         ${editMode ? `<input type="text" value="${esc(t.text)}">` : `<span class="tx">${esc(t.text)}</span>`}
-        ${editMode ? `<button class="i" data-a="up" title="Move up">↑</button><button class="i" data-a="del" title="Delete">✕</button>` : ""}`;
+        ${editMode ? `<button class="i" data-a="cp" title="Copy step to other seasons">⧉</button><button class="i" data-a="up" title="Move up">↑</button><button class="i" data-a="del" title="Delete">✕</button>` : ""}`;
       const cb = r.querySelector("input[type=checkbox]"), tx = r.querySelector("input[type=text], .tx");
       cb.onchange = () => { t.done = cb.checked; save(); renderChecklist(); };
       if (!editMode) tx.onclick = () => { t.done = !t.done; save(); renderChecklist(); };
       tx.oninput = () => { t.text = tx.value; save(); };
       r.querySelector('[data-a="up"]')?.addEventListener("click", () => { if (ti > 0) { [g.tasks[ti - 1], g.tasks[ti]] = [g.tasks[ti], g.tasks[ti - 1]]; save(); renderChecklist(); } });
+      r.querySelector('[data-a="cp"]')?.addEventListener("click", () => copyTask(g, t));
       r.querySelector('[data-a="del"]')?.addEventListener("click", () => { g.tasks.splice(ti, 1); save(); renderChecklist(); });
       c.appendChild(r);
     });
@@ -562,6 +626,7 @@ function renderChecklist() {
       inp.onkeydown = e => { if (e.key === "Enter") add(); };
       c.appendChild(a);
       c.querySelector(".gname").oninput = e => { g.name = e.target.value; save(); };
+      c.querySelector('[data-a="gcp"]').onclick = () => copySection(g);
       c.querySelector('[data-a="gup"]').onclick = () => { if (gi > 0) { [groups()[gi - 1], groups()[gi]] = [groups()[gi], groups()[gi - 1]]; save(); renderChecklist(); } };
       c.querySelector('[data-a="gdel"]').onclick = () => { if (confirm(`Delete section "${g.name}" and its ${g.tasks.length} steps?`)) { groups().splice(gi, 1); save(); renderChecklist(); } };
     }
