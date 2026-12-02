@@ -213,7 +213,7 @@ canvas{width:100%;height:300px;display:block}
   <div class="card">
     <h2>Same load, every month</h2>
     <table id="monthTbl"></table>
-    <p class="muted">Uses the selected sky conditions. Runtime is from the start time and battery % above until the battery hits your reserve floor (without the generator). "Solar keeps up to" is the largest house load, the same every hour, that solar can carry with no generator: the battery gets through every night above the reserve and is back to full each afternoon. It is house load (like the ticked-devices number), before inverter idle and losses.</p>
+    <p class="muted">Uses the selected sky conditions. Runtime is from the start time and battery % above until the battery hits your reserve floor (without the generator). "Peak solar" is the highest output on an average day of that month, around midday. "Solar keeps up to" is the largest house load, the same every hour, that solar can carry with no generator: the battery gets through every night above the reserve and is back to full each afternoon. It is house load (like the ticked-devices number), before inverter idle and losses.</p>
   </div>
 </section>
 
@@ -840,6 +840,12 @@ function solarW(m, doy, hour, wxMult) {
   const peak = solarDayKWh(m, wxMult) * 1000 * Math.PI / (2 * dl);
   return Math.min(peak * Math.sin(Math.PI * t / dl), S.s.pvMaxW);
 }
+// Peak solar on an average day of month m: highest output (around solar noon), capped at max solar charge
+function solarPeak(m, wxMult) {
+  const dl = dayLen(MID_DOY[m], S.s.lat), noon = 12.5 + (m >= 2 && m <= 9 ? 1 : 0);
+  const raw = dl > 0 ? solarDayKWh(m, wxMult) * 1000 * Math.PI / (2 * dl) : 0;
+  return { w: Math.min(raw, S.s.pvMaxW), clipped: raw > S.s.pvMaxW, noon, rise: noon - dl / 2, set: noon + dl / 2 };
+}
 function loadNow(m = S.s.month) {
   const on = S.devices.filter(d => active(d, m));
   return { avg: on.reduce((a, d) => a + effAvg(d, m), 0), peak: on.reduce((a, d) => a + Math.max(+d.peak || 0, effAvg(d, m)), 0), n: on.length };
@@ -1044,6 +1050,8 @@ function recalc() {
     <span>Battery only, no sun</span><b>${fmtH(usable * 1000 / noGen.dcW)}</b>
     <span>Solar per day (${MONTHS[m]}, ${s.wxSel.toLowerCase()})</span><b>${solarDay.toFixed(1)} kWh</b>
     <span>From the battery per day</span><b>${loadDay.toFixed(1)} kWh</b>
+    <span>Peak solar (${MONTHS[m]}, ${s.wxSel.toLowerCase()}, around ${clockLbl(solarPeak(m, wm).noon)})</span><b>${fmtW(solarPeak(m, wm).w)}${solarPeak(m, wm).clipped ? " (capped)" : ""} <span class="muted" style="font-weight:400">${Math.round(solarPeak(m, wm).w / (s.pvKW * 10))}% of ${s.pvKW} kW</span></b>
+    <span>Sun up (panels producing)</span><b>${clockLbl(solarPeak(m, wm).rise)} – ${clockLbl(solarPeak(m, wm).set)}</b>
     <span>Solar keeps up with a steady load up to (${MONTHS[m]})</span><b>${fmtW(keepUpW(m, wm))}</b>
     <span>Daily shortfall</span><b>${loadDay > solarDay * 0.96 ? (loadDay - solarDay * 0.96).toFixed(1) + " kWh" : "none"}</b>
     <span><b style="text-align:left">Runtime with solar</b></span><b style="color:var(--acc);font-size:18px">${isFinite(noGen.runtime) ? fmtH(noGen.runtime) : "14+ days (low " + Math.round(noGen.minSoc) + "%)"}</b>`;
@@ -1075,11 +1083,11 @@ function recalc() {
   drawChart(res);
 
   // month table
-  let tb = `<tr><th>Month</th><th>Solar/day</th><th>From battery/day</th><th>Runtime</th><th>Solar keeps up to</th></tr>`;
+  let tb = `<tr><th>Month</th><th>Solar/day</th><th>From battery/day</th><th>Runtime</th><th>Peak solar</th><th>Solar keeps up to</th></tr>`;
   for (let i = 0; i < 12; i++) {
     const r = i === m ? noGen : simulate({ month: i, wxMult: wm, gen: false });
     const sd = solarDayKWh(i, wm);
-    tb += `<tr class="${i === m ? "cur" : ""}"><td>${MONTHS[i]}</td><td>${sd.toFixed(1)} kWh</td><td>${(r.dcW * 24 / 1000).toFixed(1)} kWh</td><td>${isFinite(r.runtime) ? fmtH(r.runtime) : "14+ days"}</td><td>${fmtW(keepUpW(i, wm))}</td></tr>`;
+    tb += `<tr class="${i === m ? "cur" : ""}"><td>${MONTHS[i]}</td><td>${sd.toFixed(1)} kWh</td><td>${(r.dcW * 24 / 1000).toFixed(1)} kWh</td><td>${isFinite(r.runtime) ? fmtH(r.runtime) : "14+ days"}</td><td>${fmtW(solarPeak(i, wm).w)}</td><td>${fmtW(keepUpW(i, wm))}</td></tr>`;
   }
   $("#monthTbl").innerHTML = tb;
 }
