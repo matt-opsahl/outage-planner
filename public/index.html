@@ -62,6 +62,12 @@ button.i:hover{color:var(--ink)}
 .row{display:flex;gap:8px;align-items:center}
 .task{display:flex;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
 .task:last-child{border-bottom:0}
+.drag{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;color:var(--muted);font-size:18px;padding:4px 2px;line-height:1}
+.drag:active{cursor:grabbing}
+.dragging{opacity:.35}
+.dragGhost{position:fixed;z-index:60;pointer-events:none;background:var(--card);border:1px solid var(--acc);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.25);padding:8px 12px;max-width:80vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dropLine{position:fixed;z-index:59;height:3px;background:var(--acc);border-radius:2px;pointer-events:none}
+.card.dropIn{outline:2px dashed var(--acc);outline-offset:2px}
 .task input[type=text]{flex:1;border-color:transparent;background:transparent;padding:6px 4px}
 .task input[type=text]:focus{border-color:var(--line);background:var(--input)}
 .task .tx{flex:1;padding:4px;cursor:pointer;user-select:none}
@@ -597,14 +603,14 @@ function renderChecklist() {
   let total = 0, done = 0;
   groups().forEach((g, gi) => {
     const c = document.createElement("div");
-    c.className = "card";
-    c.innerHTML = `<h2>${editMode ? `<input class="gname" value="${esc(g.name)}" style="flex:1">` : esc(g.name)}<span class="sp"></span>
+    c.className = "card"; c.dataset.gi = gi;
+    c.innerHTML = `<h2>${editMode ? `<span class="drag" data-dg="g" title="Drag to move section">⠿</span><input class="gname" value="${esc(g.name)}" style="flex:1">` : esc(g.name)}<span class="sp"></span>
       ${editMode ? `<button class="i" data-a="gcp" title="Copy section to other seasons">⧉</button><button class="i" data-a="gup" title="Move up">↑</button><button class="i" data-a="gdel" title="Delete section">🗑</button>` : ""}</h2>`;
     g.tasks.forEach((t, ti) => {
       total++; if (t.done) done++;
       const r = document.createElement("div");
-      r.className = "task" + (t.done ? " done" : "");
-      r.innerHTML = `<input type="checkbox" ${t.done ? "checked" : ""}>
+      r.className = "task" + (t.done ? " done" : ""); r.dataset.gi = gi; r.dataset.ti = ti;
+      r.innerHTML = `${editMode ? `<span class="drag" data-dg="t" title="Drag to move (to any section)">⠿</span>` : ""}<input type="checkbox" ${t.done ? "checked" : ""}>
         ${editMode ? `<input type="text" value="${esc(t.text)}">` : `<span class="tx">${esc(t.text)}</span>`}
         ${editMode ? `<button class="i" data-a="cp" title="Copy step to other seasons">⧉</button><button class="i" data-a="up" title="Move up">↑</button><button class="i" data-a="del" title="Delete">✕</button>` : ""}`;
       const cb = r.querySelector("input[type=checkbox]"), tx = r.querySelector("input[type=text], .tx");
@@ -636,6 +642,74 @@ function renderChecklist() {
   $("#ckEdit").textContent = editMode ? "Done editing" : "Edit list";
   $("#ckAddGroup").classList.toggle("hidden", !editMode);
 }
+// --- drag & drop (pointer events, works with touch): steps between/within sections, sections reorder
+(() => {
+  let D = null;
+  const wrap = $("#ckGroups");
+  const clear = () => { document.querySelectorAll(".dropIn").forEach(x => x.classList.remove("dropIn")); };
+  function target(x, y) {
+    const el = document.elementFromPoint(x, y); if (!el) return null;
+    const card = el.closest("#ckGroups .card[data-gi]");
+    if (D.kind === "t") {
+      const row = el.closest("#ckGroups .task[data-gi]");
+      if (row) { const r = row.getBoundingClientRect(), after = y > r.top + r.height / 2;
+        return { gi: +row.dataset.gi, ti: +row.dataset.ti + (after ? 1 : 0), line: [r.left, after ? r.bottom : r.top, r.width] }; }
+      if (card) { const gi = +card.dataset.gi, rows = card.querySelectorAll(".task[data-gi]");
+        const last = rows[rows.length - 1], h2 = card.querySelector("h2").getBoundingClientRect();
+        if (y < h2.bottom) { const fr = rows[0]?.getBoundingClientRect(); return { gi, ti: 0, line: fr ? [fr.left, fr.top, fr.width] : [h2.left, h2.bottom + 4, h2.width], card }; }
+        const lr = (last || card.querySelector("h2")).getBoundingClientRect();
+        return { gi, ti: groups()[gi].tasks.length, line: [lr.left, lr.bottom, lr.width], card }; }
+      return null;
+    }
+    if (card) { const r = card.getBoundingClientRect(), after = y > r.top + r.height / 2;
+      return { gi: +card.dataset.gi + (after ? 1 : 0), line: [r.left, after ? r.bottom + 6 : r.top - 6, r.width] }; }
+    return null;
+  }
+  let scrollT = null, lastXY = [0, 0];
+  const autoScroll = () => { if (!D) return; const y = lastXY[1], e = 70;
+    const v = y < e ? -12 : y > innerHeight - e ? 12 : 0; if (v) { scrollBy(0, v); move(lastXY[0], lastXY[1]); } scrollT = requestAnimationFrame(autoScroll); };
+  function move(x, y) {
+    lastXY = [x, y];
+    D.ghost.style.left = Math.max(8, Math.min(x + 12, innerWidth - D.ghost.offsetWidth - 8)) + "px"; D.ghost.style.top = (y - 18) + "px";
+    clear(); const t = target(x, y); D.t = t;
+    if (!t) { D.line.style.display = "none"; return; }
+    D.line.style.display = ""; D.line.style.left = t.line[0] + "px"; D.line.style.top = (t.line[1] - 1) + "px"; D.line.style.width = t.line[2] + "px";
+    if (t.card && D.kind === "t" && t.gi !== D.gi) t.card.classList.add("dropIn");
+  }
+  wrap.addEventListener("pointerdown", e => {
+    const h = e.target.closest(".drag"); if (!h || !editMode) return;
+    e.preventDefault();
+    const kind = h.dataset.dg, el = kind === "t" ? h.closest(".task") : h.closest(".card");
+    const gi = +el.dataset.gi, ti = kind === "t" ? +el.dataset.ti : null;
+    const ghost = document.createElement("div"); ghost.className = "dragGhost";
+    ghost.textContent = kind === "t" ? groups()[gi].tasks[ti].text : "§ " + groups()[gi].name;
+    const line = document.createElement("div"); line.className = "dropLine"; line.style.display = "none";
+    document.body.append(ghost, line); el.classList.add("dragging");
+    D = { kind, gi, ti, el, ghost, line, t: null, id: e.pointerId };
+    try { h.setPointerCapture(e.pointerId); } catch {}
+    move(e.clientX, e.clientY); scrollT = requestAnimationFrame(autoScroll);
+  });
+  addEventListener("pointermove", e => { if (D && e.pointerId === D.id) { e.preventDefault(); move(e.clientX, e.clientY); } }, { passive: false });
+  const end = (e, cancel) => {
+    if (!D || e.pointerId !== D.id) return;
+    cancelAnimationFrame(scrollT); clear(); D.ghost.remove(); D.line.remove(); D.el.classList.remove("dragging");
+    const { kind, gi, ti, t } = D; D = null;
+    if (cancel || !t) return;
+    const G = groups();
+    if (kind === "t") {
+      let to = t.ti; if (t.gi === gi && to > ti) to--;
+      if (t.gi === gi && to === ti) return;
+      const [task] = G[gi].tasks.splice(ti, 1); G[t.gi].tasks.splice(to, 0, task);
+      if (t.gi !== gi) toast(`Moved to "${G[t.gi].name}"`);
+    } else {
+      let to = t.gi; if (to > gi) to--; if (to === gi) return;
+      const [g] = G.splice(gi, 1); G.splice(to, 0, g);
+    }
+    save(); renderChecklist();
+  };
+  addEventListener("pointerup", e => end(e, false));
+  addEventListener("pointercancel", e => end(e, true));
+})();
 $("#ckEdit").onclick = () => { editMode = !editMode; renderChecklist(); };
 $("#ckReset").onclick = () => { if (confirm("Uncheck every step?")) { groups().forEach(g => g.tasks.forEach(t => t.done = false)); save(); renderChecklist(); } };
 $("#addGroupBtn").onclick = () => { const v = $("#newGroup").value.trim(); if (v) { groups().push({ id: uid(), name: v, tasks: [] }); $("#newGroup").value = ""; save(); renderChecklist(); } };
