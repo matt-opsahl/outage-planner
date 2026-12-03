@@ -191,6 +191,16 @@ canvas{width:100%;height:300px;display:block}
 
 <!-- RUNTIME -->
 <section class="tab" id="tab-runtime">
+  <div class="card" id="fcCard">
+    <h2 style="display:flex;align-items:center;gap:8px">Solar forecast <span style="flex:1"></span><button class="b" id="fcRefresh" title="Get the latest forecast">↻</button></h2>
+    <div class="muted" id="fcStatus" style="margin-bottom:8px"></div>
+    <div class="seg" id="fcMode" style="margin-bottom:8px"><button data-m="lo">Conservative (low end)</button><button data-m="adj">Likely</button></div>
+    <div style="overflow-x:auto"><table id="fcTbl"></table></div>
+    <canvas id="fcChart" width="900" height="200" style="margin-top:8px;height:200px;width:100%"></canvas>
+    <div id="fcTip" class="muted" style="font-size:13px;min-height:1.4em"></div>
+    <label class="row" style="margin-top:8px;align-items:flex-start"><input type="checkbox" id="fcUse" style="margin-top:3px"> <span><b>Use this forecast in the result below</b><br><span class="muted">The outage starts now, in this month.</span></span></label>
+    <p class="muted" style="margin:6px 0 0">Sunlight forecast for your panels from weather models (Open-Meteo), corrected by what your Tempest actually measured when past forecasts said the same thing. Turned into watts with your array size and derate (Settings). The low end is the bottom of the usual range for that kind of day — about 1 day in 10 comes in lower. Past the last forecast day, the result uses the sky setting below.</p>
+  </div>
   <div class="card">
     <h2>Time of year</h2>
     <div class="seg" id="monthSeg"></div>
@@ -504,6 +514,7 @@ function fmtH(h) {
 
 /* ---------------- tabs ---------------- */
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  if (b.dataset.tab === "runtime") setTimeout(() => { renderFc(); loadFc(false); }, 0);
   document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
   document.querySelectorAll("section.tab").forEach(x => x.classList.toggle("on", x.id === "tab-" + b.dataset.tab));
   if (b.dataset.tab === "runtime") recalc();
@@ -1018,13 +1029,41 @@ function keepUpW(month, wxMult) {
   for (let k = 0; k < 16; k++) { const mid = (lo + hi) / 2; ok(mid) ? lo = mid : hi = mid; }
   return lo;
 }
+// ---- solar forecast
+const FCKEY = "outage-planner-solarfc";
+let FC = null; try { FC = JSON.parse(localStorage.getItem(FCKEY)); } catch {}
+const fcOn = () => !!(S.s.fcUse && FC && FC.hours && FC.hours.length);
+function nowStart() { const d = new Date(); d.setMinutes(Math.floor(d.getMinutes() / 15) * 15, 0, 0); return d; }
+const effStart = () => fcOn() ? `${String(nowStart().getHours()).padStart(2, "0")}:${String(nowStart().getMinutes()).padStart(2, "0")}` : (S.s.startTime || "18:00");
+const fcMode = () => S.s.fcMode === "adj" ? "adj" : "lo";
+// panel watts for one forecast hour (W/m² on the panels → W out), with the low-end scaling for that day
+function fcHourW(row, mode = fcMode()) {
+  const [start, , adj] = row;
+  let wm2 = adj;
+  if (mode === "lo") { const dd = fcDayOf(start); if (dd && dd.adj > 0) wm2 = adj * dd.lo / dd.adj; }
+  return Math.min(wm2 / 1000 * S.s.pvKW * 1000 * (S.s.derate / 100), S.s.pvMaxW);
+}
+const fcDayMemo = new Map();
+function fcDayOf(epoch) {
+  if (!FC) return null;
+  const mk = FC.issued + "|" + epoch;
+  if (!fcDayMemo.has(mk)) { const k = new Date(epoch * 1000).toLocaleDateString("en-CA", { timeZone: FC.tz || undefined }); fcDayMemo.set(mk, FC.days.find(d => d.d === k) || { d: k, none: true }); }
+  const r = fcDayMemo.get(mk); return r.none ? { d: r.d } : r;
+}
+function fcSolarAt(epoch) {          // W at an epoch second, or null outside the forecast
+  if (!FC) return null;
+  const h0 = FC.hours[0][0], i = Math.floor((epoch - h0) / 3600);
+  const row = FC.hours[i];
+  return row && row[0] <= epoch && epoch < row[0] + 3600 ? fcHourW(row) : null;
+}
 function simulate({ month, wxMult, gen, maxDays = 14, fuel }) {
   const G = genFuel(fuel);
   const s = S.s, L = loadNow(month);
   const cap = s.battKWh, floor = cap * s.reservePct / 100;
   let e = cap * Math.min(100, Math.max(0, s.startSoc)) / 100;
-  const [hh, mm] = (s.startTime || "18:00").split(":").map(Number);
+  const [hh, mm] = effStart().split(":").map(Number);
   const start = hh + mm / 60, dt = 0.25;
+  const useFc = fcOn() && month === new Date().getMonth(), t0 = nowStart().getTime() / 1000;
   const on = S.devices.filter(d => active(d, month));
   const hourAC = Array.from({ length: 24 }, (_, h) => on.reduce((a, d) => a + effAt(d, month, h), 0) + s.idleW);
   const acW = L.avg + s.idleW, dcW = acW / (s.invEff / 100);
@@ -1039,7 +1078,8 @@ function simulate({ month, wxMult, gen, maxDays = 14, fuel }) {
   const steps = maxDays * 24 / dt;
   for (let i = 0; i <= steps; i++) {
     const t = i * dt, clock = start + t, day = Math.floor(clock / 24), hour = clock % 24;
-    const pv = solarW(month, MID_DOY[month] + day, hour, wxMult);
+    const fpv = useFc ? fcSolarAt(t0 + t * 3600) : null;
+    const pv = fpv !== null ? fpv : solarW(month, MID_DOY[month] + day, hour, wxMult);
     const ldAC = hourAC[Math.floor(hour)], ldDC = ldAC / (s.invEff / 100);
     const soc = e / cap * 100;
     if (gen) {
@@ -1086,7 +1126,7 @@ function renderRuntimeControls() {
   const ms = $("#monthSeg"); ms.innerHTML = "";
   MONTHS.forEach((m, i) => {
     const b = document.createElement("button"); b.textContent = m; b.className = S.s.month === i ? "on" : "";
-    b.onclick = () => { S.s.month = i; save(); renderRuntimeControls(); renderDevices(); recalc(); };
+    b.onclick = () => { S.s.month = i; if (i !== new Date().getMonth()) S.s.fcUse = false; save(); renderRuntimeControls(); renderFc(); renderDevices(); recalc(); };
     ms.appendChild(b);
   });
   const ws = $("#wxSeg"); ws.innerHTML = "";
@@ -1095,7 +1135,7 @@ function renderRuntimeControls() {
     b.onclick = () => { S.s.wxSel = k; save(); renderRuntimeControls(); recalc(); };
     ws.appendChild(b);
   });
-  $("#startTime").value = S.s.startTime;
+  $("#startTime").value = effStart(); $("#startTime").disabled = fcOn();
   $("#startSoc").value = S.s.startSoc;
   $("#genOn").checked = !!S.s.genOn;
 }
@@ -1133,7 +1173,8 @@ function recalc() {
 
   $("#sLoad").textContent = fmtW(L.avg);
   $("#sBatt").textContent = s.battKWh + " kWh";
-  $("#sSolar").textContent = solarDay.toFixed(1) + " kWh";
+  const fcToday = fcOn() && FC.days[0] ? fcDayKWh(FC.days[0].d) : null;
+  $("#sSolar").textContent = (fcToday !== null ? fcToday : solarDay).toFixed(1) + " kWh";
   $("#sRun").textContent = isFinite(noGen.runtime) ? fmtH(noGen.runtime) : "14+ days";
 
   // load summary on loads tab
@@ -1178,7 +1219,7 @@ function recalc() {
   if (L.peak > s.invMaxW) W.push(["", `Worst case: if every ticked device hit its highest recorded draw at the same moment, that's ${fmtW(L.peak)} — over the ${fmtW(s.invMaxW)} inverter limit. Unlikely, but avoid running big heaters/ovens/dryer together.`]);
   if (noGen.dcW > battMaxW) W.push(["bad", `Average draw ${fmtW(noGen.dcW)} from the battery is over your ${s.maxAmps} A cap (${fmtW(battMaxW)}).`]);
   else if (L.peak / (s.invEff / 100) > battMaxW) W.push(["", `Short peaks (oven, dryer, water heater elements) can pull more than your ${s.maxAmps} A battery cap (${fmtW(battMaxW)}) at night. Normal average draw is fine.`]);
-  if (s.genOn && res.shortAt !== null) W.push(["bad", `Even with the generator, the battery reaches ${s.reservePct}% around ${clockLbl(+s.startTime.split(":")[0] + +s.startTime.split(":")[1] / 60 + res.shortAt)} (day ${Math.floor(((+s.startTime.split(":")[0]) + res.shortAt) / 24) + 1}) because the generator isn't allowed to run then (${clockLbl(s.genTo)}–${clockLbl(s.genFrom)}). Use less overnight, allow earlier/later hours, or a bigger battery.`]);
+  if (s.genOn && res.shortAt !== null) W.push(["bad", `Even with the generator, the battery reaches ${s.reservePct}% around ${clockLbl(+effStart().split(":")[0] + +effStart().split(":")[1] / 60 + res.shortAt)} (day ${Math.floor(((+effStart().split(":")[0]) + res.shortAt) / 24) + 1}) because the generator isn't allowed to run then (${clockLbl(s.genTo)}–${clockLbl(s.genFrom)}). Use less overnight, allow earlier/later hours, or a bigger battery.`]);
   if (s.genOn && genFuel().runW < noGen.acW) W.push(["bad", `On ${genFuel().name.toLowerCase()} the generator (${fmtW(genFuel().runW)}) can't carry the ${fmtW(noGen.acW)} load by itself.`]);
   if (L.n === 0) W.push(["", "No devices ticked on the Loads tab."]);
   $("#warns").innerHTML = W.map(([c, t]) => `<div class="warn ${c}">${t}</div>`).join("");
@@ -1190,7 +1231,7 @@ function recalc() {
     <span>From the battery (+ ${fmtW(s.idleW)} inverter idle, ${s.invEff}% efficiency)</span><b>${fmtW(noGen.dcW)}</b>
     <span>Usable battery (from ${s.startSoc}% to ${s.reservePct}%)</span><b>${usable.toFixed(1)} kWh</b>
     <span>Battery only, no sun</span><b>${fmtH(usable * 1000 / noGen.dcW)}</b>
-    <span>Solar per day (${MONTHS[m]}, ${s.wxSel.toLowerCase()})</span><b>${solarDay.toFixed(1)} kWh</b>
+    ${fcOn() ? `<span>Solar from the forecast (${fcMode() === "lo" ? "low end" : "likely"})</span><b>${FC.days.map(d => fcDayKWh(d.d).toFixed(1)).join(" · ")} kWh</b><span>After the forecast ends (${MONTHS[m]}, ${s.wxSel.toLowerCase()})</span><b>${solarDay.toFixed(1)} kWh/day</b>` : `<span>Solar per day (${MONTHS[m]}, ${s.wxSel.toLowerCase()})</span><b>${solarDay.toFixed(1)} kWh</b>`}
     <span>From the battery per day</span><b>${loadDay.toFixed(1)} kWh</b>
     <span>Peak solar (${MONTHS[m]}, ${s.wxSel.toLowerCase()}, around ${clockLbl(solarPeak(m, wm).noon)})</span><b>${fmtW(solarPeak(m, wm).w)}${solarPeak(m, wm).clipped ? " (capped)" : ""} <span class="muted" style="font-weight:400">${Math.round(solarPeak(m, wm).w / (s.pvKW * 10))}% of ${s.pvKW} kW</span></b>
     <span>Sun up (panels producing)</span><b>${clockLbl(solarPeak(m, wm).rise)} – ${clockLbl(solarPeak(m, wm).set)}</b>
@@ -1198,7 +1239,7 @@ function recalc() {
     <span>Daily shortfall</span><b>${loadDay > solarDay * 0.96 ? (loadDay - solarDay * 0.96).toFixed(1) + " kWh" : "none"}</b>
     <span><b style="text-align:left">Runtime with solar</b></span><b style="color:var(--acc);font-size:18px">${isFinite(noGen.runtime) ? fmtH(noGen.runtime) : "14+ days (low " + Math.round(noGen.minSoc) + "%)"}</b>`;
   if (isFinite(noGen.runtime)) {
-    const [hh, mm] = s.startTime.split(":").map(Number);
+    const [hh, mm] = effStart().split(":").map(Number);
     const end = new Date(2000, 0, 1, hh, mm); end.setMinutes(end.getMinutes() + Math.round(noGen.runtime * 60));
     const dayN = Math.floor((hh * 60 + mm + noGen.runtime * 60) / 1440);
     kv += `<span>Hits ${s.reservePct}% around</span><b>${end.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}${dayN ? ` (day ${dayN + 1})` : ""}</b>`;
@@ -1254,7 +1295,7 @@ function drawChart(res, hoverT) {
   const pl = 34, pr = 40, pt = 22, pb = 22, W = w - pl - pr, H = h - pt - pb;
   const X = t => pl + t / span * W, Y = v => pt + H - v / 100 * H;
   const pvMax = Math.max(1, S.s.pvKW * 1000);
-  const [hh, mm] = S.s.startTime.split(":").map(Number), st = hh + mm / 60;
+  const [hh, mm] = effStart().split(":").map(Number), st = hh + mm / 60;
   chartState = { res, ser, span, X, pl, W, st, pvMax };
 
   // generator runs (bands + duration labels)
@@ -1355,6 +1396,105 @@ $("#chart").addEventListener("touchstart", chartHover, { passive: true });
 $("#chart").addEventListener("touchmove", chartHover, { passive: true });
 $("#chart").addEventListener("mouseleave", () => chartState && drawChart(chartState.res));
 
+/* ---------------- solar forecast UI ---------------- */
+function fcDayKWh(dkey, mode = fcMode()) { return FC.hours.filter(r => fcDayOf(r[0])?.d === dkey).reduce((a, r) => a + fcHourW(r, mode), 0) / 1000; }
+const WCODE = c => c == null ? "" : c >= 95 ? "Storms" : c >= 85 ? "Snow showers" : c >= 71 ? "Snow" : c >= 61 ? "Rain" : c >= 51 ? "Drizzle" : c >= 45 ? "Fog" : c >= 3 ? "Overcast" : c === 2 ? "Partly cloudy" : c === 1 ? "Mostly clear" : "Clear";
+function skyOf(dkey) {
+  const hrs = FC.hours.filter(r => fcDayOf(r[0])?.d === dkey && r[1] > 20);
+  if (!hrs.length) return "";
+  const worst = Math.max(...hrs.map(r => r[5] ?? 0)), snow = hrs.reduce((a, r) => a + (r[4] || 0), 0);
+  const d = FC.days.find(x => x.d === dkey), cl = d && d.cloud != null ? d.cloud : null;
+  return (worst >= 51 ? WCODE(worst) : cl == null ? WCODE(worst) : cl < 20 ? "Clear" : cl < 50 ? "Partly cloudy" : cl < 85 ? "Mostly cloudy" : "Overcast") + (snow >= 1 ? ` · ${(snow / 2.54).toFixed(1)}" snow` : "");
+}
+let fcChartState = null;
+function renderFc() {
+  const st = $("#fcStatus");
+  document.querySelectorAll("#fcMode button").forEach(b => b.classList.toggle("on", b.dataset.m === fcMode()));
+  $("#fcUse").checked = !!S.s.fcUse;
+  if (!FC || !FC.hours) { st.textContent = navigator.onLine ? "Getting the forecast…" : "No forecast saved yet — connect to the internet once to get one."; $("#fcTbl").innerHTML = ""; return; }
+  const age = (Date.now() - Date.parse(FC.issued)) / 36e5, L = FC.learned || {};
+  st.innerHTML = `Updated ${age < 1 ? Math.max(1, Math.round(age * 60)) + " min" : age < 48 ? Math.round(age) + " h" : Math.round(age / 24) + " days"} ago · ${esc(FC.source || "Open-Meteo")}` +
+    (L.hours ? ` · learned from ${L.hours.toLocaleString()} hours of your Tempest${L.days ? `; day-ahead totals were off by ${L.errRawPct}% raw, <b>${L.errAdjPct}% after correction</b>` : ""}` : FC.direct ? " · no Tempest learning on this device (needs GitHub sync)" : " · Tempest learning not set up yet") +
+    (age > 12 ? ` <span style="color:var(--bad)">· old forecast</span>` : "");
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: FC.tz || undefined });
+  const days = FC.days.filter(d => d.d >= today);
+  let t = `<tr><th>Day</th><th>Sky</th><th>Solar (${fcMode() === "lo" ? "low end" : "likely"})</th><th>Range</th><th>Peak</th></tr>`;
+  days.forEach(d => {
+    const kwh = fcDayKWh(d.d), lo = fcDayKWh(d.d, "lo"), hiK = d.adj ? fcDayKWh(d.d, "adj") * d.hi / d.adj : 0;
+    const pk = Math.max(0, ...FC.hours.filter(r => fcDayOf(r[0])?.d === d.d).map(r => fcHourW(r)));
+    const dt = new Date(d.d + "T12:00");
+    const lbl = d.d === today ? "Today" : dt.toLocaleDateString([], { weekday: "short", month: "numeric", day: "numeric" });
+    t += `<tr><td>${lbl}</td><td>${esc(skyOf(d.d))}</td><td><b>${kwh.toFixed(1)} kWh</b></td><td class="muted">${lo.toFixed(1)}–${Math.min(hiK, 24 * S.s.pvMaxW / 1000).toFixed(1)}</td><td>${fmtW(pk)}</td></tr>`;
+  });
+  $("#fcTbl").innerHTML = t;
+  drawFc();
+}
+function drawFc(hoverX) {
+  const c = $("#fcChart"); if (!FC || !FC.hours || !c.offsetParent) return;
+  const dpr = devicePixelRatio || 1, w = c.clientWidth, h = 200; c.width = w * dpr; c.height = h * dpr;
+  const x = c.getContext("2d"); x.scale(dpr, dpr); x.clearRect(0, 0, w, h);
+  const css = getComputedStyle(document.documentElement), col = n => css.getPropertyValue(n).trim();
+  const now = Date.now() / 1000, rows = FC.hours.filter(r => r[0] + 3600 > now - 3 * 3600).slice(0, 96);
+  if (!rows.length) return;
+  const pl = 34, pr = 8, pt = 10, pb = 22, W = w - pl - pr, H = h - pt - pb;
+  const maxW = Math.max(500, ...rows.map(r => fcHourW(r, "adj") * Math.max(1, (fcDayOf(r[0])?.hi || 1) / (fcDayOf(r[0])?.adj || 1))));
+  const top = Math.ceil(Math.min(maxW, S.s.pvMaxW) / 1000) * 1000;
+  const bw = W / rows.length, Y = v => pt + H - v / top * H;
+  x.font = "11px system-ui"; x.fillStyle = col("--muted"); x.strokeStyle = col("--line"); x.lineWidth = 1;
+  for (let k = 0; k <= top; k += top > 4000 ? 2000 : 1000) { x.beginPath(); x.moveTo(pl, Y(k)); x.lineTo(pl + W, Y(k)); x.stroke(); x.fillText((k / 1000) + "k", 4, Y(k) + 4); }
+  rows.forEach((r, i) => {
+    const X = pl + i * bw, d = new Date(r[0] * 1000);
+    const lk = fcHourW(r, "adj"), lo = fcHourW(r, "lo"), dd = fcDayOf(r[0]);
+    const hi = dd && dd.adj ? Math.min(lk * dd.hi / dd.adj, S.s.pvMaxW) : lk;
+    x.fillStyle = col("--acc2"); x.globalAlpha = .25; x.fillRect(X + 1, Y(hi), bw - 2, Y(0) - Y(hi));
+    x.globalAlpha = .55; x.fillRect(X + 1, Y(lk), bw - 2, Y(0) - Y(lk));
+    x.globalAlpha = 1; x.fillRect(X + 1, Y(lo), bw - 2, Y(0) - Y(lo));
+    if (d.getHours() === 0 && i) { x.strokeStyle = col("--ink"); x.globalAlpha = .3; x.beginPath(); x.moveTo(X, pt); x.lineTo(X, pt + H); x.stroke(); x.globalAlpha = 1; }
+    if (d.getHours() === 12) { x.fillStyle = col("--muted"); x.textAlign = "center"; x.fillText(d.toLocaleDateString([], { weekday: "short" }), X + bw / 2, h - 6); x.textAlign = "left"; }
+  });
+  const nx = pl + (now - rows[0][0]) / 3600 * bw; x.strokeStyle = col("--bad"); x.setLineDash([3, 3]); x.beginPath(); x.moveTo(nx, pt); x.lineTo(nx, pt + H); x.stroke(); x.setLineDash([]);
+  fcChartState = { rows, pl, bw };
+  if (hoverX != null) {
+    const i = Math.floor((hoverX - pl) / bw), r = rows[i];
+    if (r) {
+      const d = new Date(r[0] * 1000), dd = fcDayOf(r[0]);
+      $("#fcTip").innerHTML = `<b>${d.toLocaleDateString([], { weekday: "short" })} ${clockLbl(d.getHours(), false)}–${clockLbl(d.getHours() + 1, false)}</b> · low end <b>${fmtW(fcHourW(r, "lo"))}</b> · likely <b>${fmtW(fcHourW(r, "adj"))}</b>${r[3] != null ? ` · clouds ${r[3]}%` : ""}${r[4] ? ` · snow ${(r[4] / 2.54).toFixed(1)}"` : ""}${r[6] != null ? ` · ${Math.round(r[6] * 9 / 5 + 32)}°F` : ""}`;
+    }
+  } else $("#fcTip").innerHTML = "Solid = low end, lighter = likely, faintest = high end. Tap a bar for the hour.";
+}
+["mousemove", "touchstart", "touchmove"].forEach(ev => $("#fcChart").addEventListener(ev, e => { const r = $("#fcChart").getBoundingClientRect(); drawFc((e.touches ? e.touches[0].clientX : e.clientX) - r.left); }, { passive: true }));
+$("#fcChart").addEventListener("mouseleave", () => drawFc());
+document.querySelectorAll("#fcMode button").forEach(b => b.onclick = () => { S.s.fcMode = b.dataset.m; save(); renderFc(); recalc(); });
+$("#fcUse").onchange = e => { S.s.fcUse = e.target.checked; if (S.s.fcUse) S.s.month = new Date().getMonth(); save(); renderRuntimeControls(); renderDevices(); recalc(); };
+$("#fcRefresh").onclick = () => loadFc(true);
+// Learned forecast from the "solar" branch of the data repo (GitHub sync), else straight from Open-Meteo (no learning)
+async function loadFc(force) {
+  if (!navigator.onLine) { renderFc(); return; }
+  if (!force && FC && FC.fetched && Date.now() - Date.parse(FC.fetched) < 30 * 6e4) { renderFc(); return; }
+  let j = null;
+  if (SM.ghToken && SM.ghRepo) {
+    try {
+      const r = await fetch(`https://api.github.com/repos/${SM.ghRepo.trim()}/contents/forecast.json?ref=solar`, { cache: "no-store", headers: { Accept: "application/vnd.github.raw+json", Authorization: "Bearer " + SM.ghToken.trim(), "X-GitHub-Api-Version": "2022-11-28" } });
+      if (r.ok) j = await r.json();
+    } catch {}
+  }
+  if (!j || Date.now() - Date.parse(j.issued) > 6 * 36e5) {
+    try {
+      const lat = S.s.lat || 47.92, lon = -97.03;
+      const r = await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&hourly=global_tilted_irradiance,cloud_cover,snowfall,temperature_2m,weather_code&tilt=40&azimuth=0&forecast_days=7&timeformat=unixtime&timezone=auto`, { cache: "no-store" });
+      const o = await r.json(), hh = o.hourly, tz = o.timezone;
+      const hours = hh.time.map((t, i) => [t - 3600, Math.round(hh.global_tilted_irradiance[i] || 0), Math.round(hh.global_tilted_irradiance[i] || 0), hh.cloud_cover[i], hh.snowfall[i], hh.weather_code[i], hh.temperature_2m[i]]);
+      const dk = e => new Date(e * 1000).toLocaleDateString("en-CA", { timeZone: tz }), agg = {};
+      hours.forEach(r => { const a = (agg[dk(r[0])] ||= { d: dk(r[0]), raw: 0, n: 0, cl: 0, cn: 0 }); a.raw += r[1]; a.n++; if (r[1] > 20) { a.cl += r[3]; a.cn++; } });
+      const days = Object.values(agg).filter(a => a.n >= 22).map(a => { const cl = a.cn ? a.cl / a.cn : 50, sp = cl > 80 ? [0.35, 1.6] : cl > 40 ? [0.55, 1.3] : [0.75, 1.12]; return { d: a.d, raw: a.raw, adj: a.raw, lo: Math.round(a.raw * sp[0]), hi: Math.round(a.raw * sp[1]), cloud: Math.round(cl) }; });
+      j = { v: 1, issued: new Date().toISOString(), source: "Open-Meteo", direct: true, tz, hours, days, learned: null };
+    } catch { if (!j) { renderFc(); return; } }
+  }
+  j.fetched = new Date().toISOString();
+  FC = j; try { localStorage.setItem(FCKEY, JSON.stringify(FC)); } catch {}
+  renderFc(); recalc();
+}
+
 /* ---------------- settings ---------------- */
 function renderSettings() {
   document.querySelectorAll("[data-s]").forEach(el => {
@@ -1449,7 +1589,7 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => { 
 applyTheme(theme);
 function renderAll() {
   renderDefaults();
-  renderGenSettings(); renderChecklist(); renderDevices(); renderPresets(); renderRuntimeControls(); renderSettings(); recalc(); }
+  renderGenSettings(); renderChecklist(); renderDevices(); renderPresets(); renderRuntimeControls(); renderSettings(); renderFc(); recalc(); }
 renderAll();
 window.addEventListener("resize", () => { if ($("#tab-runtime").classList.contains("on")) recalc(); });
 
@@ -1623,6 +1763,10 @@ if (location.protocol === "file:") note.textContent = "Running from a saved file
 else if ("serviceWorker" in navigator && isSecureContext) {
   navigator.serviceWorker.register("sw.js").then(() => note.textContent = "Cached for offline use. Add to home screen to open it without internet.").catch(() => note.textContent = "Offline cache not available here (sw.js not found).");
 } else note.textContent = "Offline cache needs HTTPS. Save this page as a file, or serve it over HTTPS.";
+
+// solar forecast: fetch shortly after start-up, then every 30 min while open
+setTimeout(() => loadFc(false), 1500);
+setInterval(() => loadFc(false), 30 * 6e4);
 </script>
 </body>
 </html>
