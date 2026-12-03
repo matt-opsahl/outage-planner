@@ -1458,7 +1458,7 @@ function drawFc(hoverX) {
     const i = Math.floor((hoverX - pl) / bw), r = rows[i];
     if (r) {
       const d = new Date(r[0] * 1000), dd = fcDayOf(r[0]);
-      $("#fcTip").innerHTML = `<b>${d.toLocaleDateString([], { weekday: "short" })} ${clockLbl(d.getHours(), false)}–${clockLbl(d.getHours() + 1, false)}</b> · low end <b>${fmtW(fcHourW(r, "lo"))}</b> · likely <b>${fmtW(fcHourW(r, "adj"))}</b>${r[3] != null ? ` · clouds ${r[3]}%` : ""}${r[4] ? ` · snow ${(r[4] / 2.54).toFixed(1)}"` : ""}${r[6] != null ? ` · ${Math.round(r[6] * 9 / 5 + 32)}°F` : ""}`;
+      $("#fcTip").innerHTML = `<b>${d.toLocaleDateString([], { weekday: "short" })} ${clockLbl(d.getHours(), false)}–${clockLbl(d.getHours() + 1, false)}</b> · low end <b>${fmtW(fcHourW(r, "lo"))}</b> · likely <b>${fmtW(fcHourW(r, "adj"))}</b>${r[3] != null ? ` · clouds ${r[3]}%` : ""}${r[4] ? ` · snow ${(r[4] / 2.54).toFixed(1)}"` : ""}${r[6] != null ? ` · ${Math.round(r[6] * 9 / 5 + 32)}°F` : ""}${r[7] === "M" ? " · adjusted with the latest KGFK observation" : r[7] === "T" ? " · adjusted with the KGFK airport forecast (TAF)" : ""}`;
     }
   } else $("#fcTip").innerHTML = "Solid = low end, lighter = likely, faintest = high end. Tap a bar for the hour.";
 }
