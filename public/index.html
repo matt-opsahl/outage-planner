@@ -617,7 +617,8 @@ $("#copyAllBtn").onclick = () => {
   }, { replace: true });
 };
 let editMode = false;
-let focusSub = null, focusTask = null;
+let focusSub = null, focusTask = null, focusAdd = null;
+const addSubMode = {}, addDraft = {};
 function renderChecklist() {
   renderSeasons();
   if (!editMode) groups().forEach(g => g.tasks.forEach(t => { if (t.sub) { t.sub = t.sub.filter(x => x.text.trim()); if (!t.sub.length) delete t.sub; } }));   // drop blank sub-items
@@ -686,11 +687,23 @@ function renderChecklist() {
     if (editMode) {
       const a = document.createElement("div");
       a.className = "row"; a.style.marginTop = "8px";
-      a.innerHTML = `<input placeholder="Add a step…" style="flex:1"><button class="b">Add</button>`;
+      // the "Add a step" box: Tab switches it to adding sub-items under the last step, Shift+Tab switches back
+      const last = g.tasks[g.tasks.length - 1], subMode = !!(addSubMode[g.id] && last);
+      a.innerHTML = `<input placeholder="${subMode ? `Add a sub-item to “${esc(last.text.slice(0, 40))}”…` : "Add a step…"}" style="flex:1${subMode ? ";margin-left:30px" : ""}"><button class="b">Add</button>`;
       const inp = a.querySelector("input");
-      const add = () => { if (inp.value.trim()) { g.tasks.push({ id: uid(), text: inp.value.trim(), done: false }); save(); renderChecklist(); } };
+      if (addDraft[g.id] != null) { inp.value = addDraft[g.id]; delete addDraft[g.id]; }
+      const add = () => {
+        const v = inp.value.trim(); if (!v) return;
+        if (subMode) (last.sub ||= []).push({ id: uid(), text: v, done: false }), last.done = false;
+        else g.tasks.push({ id: uid(), text: v, done: false });
+        focusAdd = g.id; save(); renderChecklist();
+      };
       a.querySelector("button").onclick = add;
-      inp.onkeydown = e => { if (e.key === "Enter") add(); };
+      inp.onkeydown = e => {
+        if (e.key === "Enter") add();
+        else if (e.key === "Tab" && (e.shiftKey ? subMode : last && !subMode)) { e.preventDefault(); addSubMode[g.id] = !e.shiftKey; addDraft[g.id] = inp.value; focusAdd = g.id; renderChecklist(); }
+      };
+      if (focusAdd === g.id) setTimeout(() => { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }, 0);
       c.appendChild(a);
       c.querySelector(".gname").oninput = e => { g.name = e.target.value; save(); };
       c.querySelector('[data-a="gcp"]').onclick = () => copySection(g);
@@ -699,7 +712,7 @@ function renderChecklist() {
     }
     wrap.appendChild(c);
   });
-  focusSub = focusTask = null;
+  focusSub = focusTask = focusAdd = null;
   $("#ckProg").textContent = `${done} of ${total} done`;
   $("#ckEdit").textContent = editMode ? "Done editing" : "Edit list";
   $("#ckAddGroup").classList.toggle("hidden", !editMode);
