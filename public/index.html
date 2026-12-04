@@ -677,10 +677,24 @@ function renderChecklist() {
     return null;
   }
   let scrollT = null, lastXY = [0, 0];
-  const autoScroll = () => { if (!D) return; const y = lastXY[1], e = 70;
-    const v = y < e ? -12 : y > innerHeight - e ? 12 : 0; if (v) { scrollBy(0, v); move(lastXY[0], lastXY[1]); } scrollT = requestAnimationFrame(autoScroll); };
+  // scroll when the finger is near the top (just under the sticky header) or the bottom; faster the closer it gets.
+  // Waits until the item has actually been moved, so grabbing one near the bottom doesn't send the page flying.
+  const autoScroll = () => {
+    if (!D) return;
+    const y = lastXY[1], e = 80;
+    const top = Math.max(0, document.querySelector("header").getBoundingClientRect().bottom);
+    const bottom = window.visualViewport ? visualViewport.height : innerHeight;
+    let v = 0;
+    if (D.moved) {
+      if (y < top + e) v = -Math.ceil(16 * Math.min(1, (top + e - y) / e));
+      else if (y > bottom - e) v = Math.ceil(16 * Math.min(1, (y - (bottom - e)) / e));
+    }
+    if (v && !(v < 0 && scrollY <= 0)) { scrollBy(0, v); move(lastXY[0], lastXY[1]); }
+    scrollT = requestAnimationFrame(autoScroll);
+  };
   function move(x, y) {
     lastXY = [x, y];
+    if (!D.moved && Math.hypot(x - D.x0, y - D.y0) > 10) D.moved = true;
     D.ghost.style.left = Math.max(8, Math.min(x + 12, innerWidth - D.ghost.offsetWidth - 8)) + "px"; D.ghost.style.top = (y - 18) + "px";
     clear(); const t = target(x, y); D.t = t;
     if (!t) { D.line.style.display = "none"; return; }
@@ -696,7 +710,7 @@ function renderChecklist() {
     ghost.textContent = kind === "t" ? groups()[gi].tasks[ti].text : "§ " + groups()[gi].name;
     const line = document.createElement("div"); line.className = "dropLine"; line.style.display = "none";
     document.body.append(ghost, line); el.classList.add("dragging");
-    D = { kind, gi, ti, el, ghost, line, t: null, id: e.pointerId };
+    D = { kind, gi, ti, el, ghost, line, t: null, id: e.pointerId, x0: e.clientX, y0: e.clientY, moved: false };
     try { h.setPointerCapture(e.pointerId); } catch {}
     move(e.clientX, e.clientY); scrollT = requestAnimationFrame(autoScroll);
   });
