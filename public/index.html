@@ -62,6 +62,10 @@ button.i:hover{color:var(--ink)}
 .row{display:flex;gap:8px;align-items:center}
 .task{display:flex;gap:10px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
 .task:last-child{border-bottom:0}
+.task.sub{margin-left:30px;padding:4px 0;font-size:.95em;border-bottom-style:dashed}
+.subct{font-size:12px;color:var(--muted);white-space:nowrap}
+.task .btns{display:flex;gap:0;flex:none}
+@media (max-width:560px){.task.ed{flex-wrap:wrap;row-gap:0}.task.ed input[type=text]{flex:1 1 calc(100% - 90px);min-width:0}.task.ed .btns{margin-left:auto}.task.sub.ed .btns{margin-left:auto}}
 .drag{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;color:var(--muted);font-size:18px;padding:4px 2px;line-height:1}
 .drag:active{cursor:grabbing}
 .dragging{opacity:.35}
@@ -541,7 +545,7 @@ function renderSeasons() {
 $("#copyBtn").onclick = () => {
   const from = $("#copyFrom").value, fn = SEASONS.find(x => x[0] === from)[1], tn = SEASONS.find(x => x[0] === curSeason)[1];
   if (!confirm(`Replace the ${tn} list with a copy of the ${fn} list?`)) return;
-  S.checklists[curSeason] = JSON.parse(JSON.stringify(S.checklists[from])).map(g => ({ ...g, id: uid(), tasks: g.tasks.map(t => ({ ...t, id: uid(), done: false })) }));
+  S.checklists[curSeason] = JSON.parse(JSON.stringify(S.checklists[from])).map(g => ({ ...g, id: uid(), tasks: g.tasks.map(freshTask) }));
   save(); renderChecklist();
 };
 // --- copy sections / steps to other seasons (merges: matching section names are reused, duplicate steps skipped)
@@ -576,12 +580,18 @@ function askSeasons(title, what, onApply, opts = {}) {
   paint(); document.body.appendChild(box);
 }
 const norm = x => (x || "").trim().toLowerCase();
+const freshTask = t => ({ ...JSON.parse(JSON.stringify(t)), id: uid(), done: false, ...(t.sub ? { sub: t.sub.map(x => ({ ...x, id: uid(), done: false })) } : {}) });
+const uncheck = t => { t.done = false; (t.sub || []).forEach(x => x.done = false); };
 function copyInto(season, g, tasks) {        // returns number of steps added
   const L = S.checklists[season] || (S.checklists[season] = []);
   let tg = L.find(x => norm(x.name) === norm(g.name));
   if (!tg) { tg = { id: uid(), name: g.name, tasks: [] }; L.push(tg); }
   let n = 0;
-  tasks.forEach(t => { if (!tg.tasks.some(x => norm(x.text) === norm(t.text))) { tg.tasks.push({ ...JSON.parse(JSON.stringify(t)), id: uid(), done: false }); n++; } });
+  tasks.forEach(t => {
+    const ex = tg.tasks.find(x => norm(x.text) === norm(t.text));
+    if (!ex) { tg.tasks.push(freshTask(t)); n++; return; }
+    (t.sub || []).forEach(su => { ex.sub ||= []; if (!ex.sub.some(x => norm(x.text) === norm(su.text))) { ex.sub.push({ ...su, id: uid(), done: false }); n++; } });   // merge sub-items
+  });
   return n;
 }
 function copyDone(targets, n, extra = "") {
@@ -607,8 +617,10 @@ $("#copyAllBtn").onclick = () => {
   }, { replace: true });
 };
 let editMode = false;
+let focusSub = null;
 function renderChecklist() {
   renderSeasons();
+  if (!editMode) groups().forEach(g => g.tasks.forEach(t => { if (t.sub) { t.sub = t.sub.filter(x => x.text.trim()); if (!t.sub.length) delete t.sub; } }));   // drop blank sub-items
   const wrap = $("#ckGroups");
   wrap.innerHTML = `<h2 class="printonly">Power outage checklist — ${SEASONS.find(x => x[0] === curSeason)[1]}</h2>`;
   let total = 0, done = 0;
@@ -619,19 +631,45 @@ function renderChecklist() {
       ${editMode ? `<button class="i" data-a="gcp" title="Copy section to other seasons">⧉</button><button class="i" data-a="gup" title="Move up">↑</button><button class="i" data-a="gdel" title="Delete section">🗑</button>` : ""}</h2>`;
     g.tasks.forEach((t, ti) => {
       total++; if (t.done) done++;
+      const subs = t.sub || [], sd = subs.filter(x => x.done).length;
       const r = document.createElement("div");
-      r.className = "task" + (t.done ? " done" : ""); r.dataset.gi = gi; r.dataset.ti = ti;
+      r.className = "task" + (t.done ? " done" : "") + (editMode ? " ed" : ""); r.dataset.gi = gi; r.dataset.ti = ti;
       r.innerHTML = `${editMode ? `<span class="drag" data-dg="t" title="Drag to move (to any section)">⠿</span>` : ""}<input type="checkbox" ${t.done ? "checked" : ""}>
-        ${editMode ? `<input type="text" value="${esc(t.text)}">` : `<span class="tx">${esc(t.text)}</span>`}
-        ${editMode ? `<button class="i" data-a="cp" title="Copy step to other seasons">⧉</button><button class="i" data-a="up" title="Move up">↑</button><button class="i" data-a="del" title="Delete">✕</button>` : ""}`;
+        ${editMode ? `<input type="text" value="${esc(t.text)}">` : `<span class="tx">${esc(t.text)}</span>`}${subs.length && !editMode ? `<span class="subct">${sd}/${subs.length}</span>` : ""}
+        ${editMode ? `<span class="btns"><button class="i" data-a="addsub" title="Add a sub-item">↳</button>${ti > 0 ? `<button class="i" data-a="indent" title="Make this a sub-item of the step above">→</button>` : ""}<button class="i" data-a="cp" title="Copy step to other seasons">⧉</button><button class="i" data-a="up" title="Move up">↑</button><button class="i" data-a="del" title="Delete">✕</button></span>` : ""}`;
       const cb = r.querySelector("input[type=checkbox]"), tx = r.querySelector("input[type=text], .tx");
-      cb.onchange = () => { t.done = cb.checked; save(); renderChecklist(); };
-      if (!editMode) tx.onclick = () => { t.done = !t.done; save(); renderChecklist(); };
+      const setDone = v => { t.done = v; subs.forEach(x => x.done = v); save(); renderChecklist(); };   // checking a step checks its sub-items
+      cb.onchange = () => setDone(cb.checked);
+      if (!editMode) tx.onclick = () => setDone(!t.done);
       tx.oninput = () => { t.text = tx.value; save(); };
+      r.querySelector('[data-a="addsub"]')?.addEventListener("click", () => { const ns = { id: uid(), text: "", done: false }; (t.sub ||= []).push(ns); focusSub = ns.id; save(); renderChecklist(); });
+      r.querySelector('[data-a="indent"]')?.addEventListener("click", () => {
+        const above = g.tasks[ti - 1]; above.sub ||= [];
+        above.sub.push({ id: t.id, text: t.text, done: t.done }, ...subs.map(x => ({ ...x })));   // its own sub-items come along, one level
+        g.tasks.splice(ti, 1); save(); renderChecklist();
+      });
       r.querySelector('[data-a="up"]')?.addEventListener("click", () => { if (ti > 0) { [g.tasks[ti - 1], g.tasks[ti]] = [g.tasks[ti], g.tasks[ti - 1]]; save(); renderChecklist(); } });
       r.querySelector('[data-a="cp"]')?.addEventListener("click", () => copyTask(g, t));
-      r.querySelector('[data-a="del"]')?.addEventListener("click", () => { g.tasks.splice(ti, 1); save(); renderChecklist(); });
+      r.querySelector('[data-a="del"]')?.addEventListener("click", () => { if (subs.length && !confirm(`Delete "${t.text}" and its ${subs.length} sub-item${subs.length === 1 ? "" : "s"}?`)) return; g.tasks.splice(ti, 1); save(); renderChecklist(); });
       c.appendChild(r);
+      subs.forEach((su, si) => {
+        const q = document.createElement("div");
+        q.className = "task sub" + (su.done ? " done" : "") + (editMode ? " ed" : ""); q.dataset.gi = gi; q.dataset.ti = ti; q.dataset.si = si;
+        q.innerHTML = `<input type="checkbox" ${su.done ? "checked" : ""}>
+          ${editMode ? `<input type="text" value="${esc(su.text)}" placeholder="Sub-item…">` : `<span class="tx">${esc(su.text)}</span>`}
+          ${editMode ? `<span class="btns"><button class="i" data-a="out" title="Make this a main step">←</button><button class="i" data-a="sup" title="Move up">↑</button><button class="i" data-a="sdel" title="Delete">✕</button></span>` : ""}`;
+        const scb = q.querySelector("input[type=checkbox]"), stx = q.querySelector("input[type=text], .tx");
+        const setSub = v => { su.done = v; t.done = subs.every(x => x.done); save(); renderChecklist(); };   // step is done when all its sub-items are
+        scb.onchange = () => setSub(scb.checked);
+        if (!editMode) stx.onclick = () => setSub(!su.done);
+        stx.oninput = () => { su.text = stx.value; save(); };
+        q.querySelector('[data-a="out"]')?.addEventListener("click", () => { subs.splice(si, 1); g.tasks.splice(ti + 1, 0, { id: su.id || uid(), text: su.text, done: su.done }); if (!subs.length) delete t.sub; save(); renderChecklist(); });
+        q.querySelector('[data-a="sup"]')?.addEventListener("click", () => { if (si > 0) { [subs[si - 1], subs[si]] = [subs[si], subs[si - 1]]; save(); renderChecklist(); } });
+        q.querySelector('[data-a="sdel"]')?.addEventListener("click", () => { subs.splice(si, 1); if (!subs.length) delete t.sub; save(); renderChecklist(); });
+        if (stx.addEventListener) stx.addEventListener("keydown", e => { if (e.key === "Enter" && editMode) { const ns = { id: uid(), text: "", done: false }; subs.splice(si + 1, 0, ns); focusSub = ns.id; save(); renderChecklist(); } });
+        if (focusSub === su.id && editMode) setTimeout(() => stx.focus(), 0);
+        c.appendChild(q);
+      });
     });
     if (editMode) {
       const a = document.createElement("div");
@@ -649,6 +687,7 @@ function renderChecklist() {
     }
     wrap.appendChild(c);
   });
+  focusSub = null;
   $("#ckProg").textContent = `${done} of ${total} done`;
   $("#ckEdit").textContent = editMode ? "Done editing" : "Edit list";
   $("#ckAddGroup").classList.toggle("hidden", !editMode);
@@ -663,7 +702,12 @@ function renderChecklist() {
     const card = el.closest("#ckGroups .card[data-gi]");
     if (D.kind === "t") {
       const row = el.closest("#ckGroups .task[data-gi]");
-      if (row) { const r = row.getBoundingClientRect(), after = y > r.top + r.height / 2;
+      if (row && D && row.dataset.ti == D.ti && row.dataset.gi == D.gi && row.dataset.si != null) return null;   // over its own sub-items
+      if (row && row.dataset.si != null) {      // over a sub-item: drop after its parent step (below its last sub-item)
+        const subsEls = row.parentElement.querySelectorAll(`.task.sub[data-ti="${row.dataset.ti}"]`), r = subsEls[subsEls.length - 1].getBoundingClientRect(), pr = row.parentElement.querySelector(`.task[data-ti="${row.dataset.ti}"]:not(.sub)`).getBoundingClientRect();
+        return { gi: +row.dataset.gi, ti: +row.dataset.ti + 1, line: [pr.left, r.bottom, pr.width] }; }
+      if (row) { const r = row.getBoundingClientRect(), hasSubs = !!row.parentElement.querySelector(`.task.sub[data-ti="${row.dataset.ti}"]`), after = y > r.top + r.height / 2;
+        if (after && hasSubs) { const se = row.parentElement.querySelectorAll(`.task.sub[data-ti="${row.dataset.ti}"]`); return { gi: +row.dataset.gi, ti: +row.dataset.ti + 1, line: [r.left, se[se.length - 1].getBoundingClientRect().bottom, r.width] }; }
         return { gi: +row.dataset.gi, ti: +row.dataset.ti + (after ? 1 : 0), line: [r.left, after ? r.bottom : r.top, r.width] }; }
       if (card) { const gi = +card.dataset.gi, rows = card.querySelectorAll(".task[data-gi]");
         const last = rows[rows.length - 1], h2 = card.querySelector("h2").getBoundingClientRect();
@@ -736,7 +780,7 @@ function renderChecklist() {
   addEventListener("pointercancel", e => end(e, true));
 })();
 $("#ckEdit").onclick = () => { editMode = !editMode; renderChecklist(); };
-$("#ckReset").onclick = () => { if (confirm("Uncheck every step?")) { groups().forEach(g => g.tasks.forEach(t => t.done = false)); save(); renderChecklist(); } };
+$("#ckReset").onclick = () => { if (confirm("Uncheck every step?")) { groups().forEach(g => g.tasks.forEach(uncheck)); save(); renderChecklist(); } };
 $("#addGroupBtn").onclick = () => { const v = $("#newGroup").value.trim(); if (v) { groups().push({ id: uid(), name: v, tasks: [] }); $("#newGroup").value = ""; save(); renderChecklist(); } };
 
 /* ---------------- loads ---------------- */
@@ -1559,7 +1603,7 @@ function resetMonths(d, months, alsoGlobal) {
 function snapshotDefaults() {
   const c = JSON.parse(JSON.stringify({ devices: S.devices, presets: S.presets, s: S.s, checklists: S.checklists }));
   delete c.s.month;
-  Object.values(c.checklists).forEach(gs => gs.forEach(g => g.tasks.forEach(t => t.done = false)));
+  Object.values(c.checklists).forEach(gs => gs.forEach(g => g.tasks.forEach(uncheck)));
   return { saved: new Date().toISOString(), device: (typeof SM !== "undefined" && SM.device) || "", ...c };
 }
 function renderDefaults() {
