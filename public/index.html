@@ -64,6 +64,7 @@ button.i:hover{color:var(--ink)}
 .task:last-child{border-bottom:0}
 .task.sub{margin-left:30px;padding:4px 0;font-size:.95em;border-bottom-style:dashed}
 .subct{font-size:12px;color:var(--muted);white-space:nowrap}
+#limTbl td:nth-child(2),#gasTbl td:nth-child(2){text-align:left}
 .task .btns{display:flex;gap:0;flex:none}
 @media (max-width:560px){.task.ed{flex-wrap:wrap;row-gap:0}.task.ed input[type=text]{flex:1 1 calc(100% - 90px);min-width:0}.task.ed .btns{margin-left:auto}.task.sub.ed .btns{margin-left:auto}}
 .drag{cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;color:var(--muted);font-size:18px;padding:4px 2px;line-height:1}
@@ -136,6 +137,7 @@ canvas{width:100%;height:300px;display:block}
     <button data-tab="checklist" class="on">Checklist</button>
     <button data-tab="loads">Loads</button>
     <button data-tab="runtime">Runtime</button>
+    <button data-tab="limits">Limits</button>
     <button data-tab="settings">Settings</button>
   </nav>
 </header>
@@ -235,6 +237,31 @@ canvas{width:100%;height:300px;display:block}
     <h2>Same load, every month</h2>
     <table id="monthTbl"></table>
     <p class="muted">Uses the selected sky conditions. Runtime is from the start time and battery % above until the battery hits your reserve floor (without the generator). "Peak solar" is the highest output on an average day of that month, around midday. "Solar keeps up to" is the largest house load, the same every hour, that solar can carry with no generator: the battery gets through every night above the reserve and is back to full each afternoon. It is house load (like the ticked-devices number), before inverter idle and losses.</p>
+  </div>
+</section>
+
+<!-- LIMITS -->
+<section class="tab" id="tab-limits">
+  <div class="card">
+    <h2>Watts — what can I run at once?</h2>
+    <div class="seg" id="limMode" style="margin-bottom:8px"><button data-m="gen">On the generator</button><button data-m="batt">Battery only</button></div>
+    <div class="seg" id="limBase" style="margin-bottom:8px"><button data-m="avg">House running normally</button><button data-m="peak">House worst case (all ticked at peak)</button></div>
+    <div id="limOut"></div>
+    <p class="muted" style="margin:10px 0 4px">Tick what you want to add. <b>Run</b> = watts while it's on, <b>Start</b> = the moment it kicks on (motors and compressors surge; heaters don't). Edit them from the nameplate — defaults are your Emporia peaks.</p>
+    <div style="overflow-x:auto"><table id="limTbl"></table></div>
+    <div class="row" style="margin-top:8px;flex-wrap:wrap"><input id="limNewName" placeholder="Something else (e.g. space heater)" style="flex:1;min-width:160px"><input id="limNewRun" type="number" placeholder="Run W" style="width:90px"><input id="limNewStart" type="number" placeholder="Start W" style="width:90px"><button class="b" id="limAdd">Add</button></div>
+  </div>
+  <div class="card">
+    <h2>Natural gas — will the meter keep up?</h2>
+    <div class="row" style="flex-wrap:wrap;gap:12px;margin-bottom:8px">
+      <label>Meter max <input id="gasMeter" type="number" style="width:80px"> ft³/h</label>
+      <label>Gas <input id="gasBtu" type="number" style="width:80px"> BTU/ft³</label>
+      <label>For <input id="gasHours" type="number" step="0.5" style="width:70px"> hours</label>
+    </div>
+    <div id="gasOut"></div>
+    <div style="overflow-x:auto"><table id="gasTbl"></table></div>
+    <div class="row" style="margin-top:8px"><button class="b" id="gasAdd">+ Add a gas appliance</button></div>
+    <p class="muted" style="margin:8px 0 0">Enter the <b>input BTU/hr</b> from each rating plate (high and, if it has one, low). Cubic feet per hour = BTU ÷ the BTU per ft³ above (about 1,030 for natural gas here). The generator's gas use comes from its fuel curve and the load it's carrying.</p>
   </div>
 </section>
 
@@ -469,13 +496,22 @@ function defaults() {
         // running watts from Champion's spec sheet; fuel/h at 25% load from Champion's run times
         // (gas: 6.08 gal / 15 h; propane: 20 lb / 8 h); natural gas estimated from propane by energy content
         fuels: {
-          gasoline: { name: "Gasoline", runW: 9000, per25: 0.405, unit: "gal", tank: 6.08, tankName: "built-in tank" },
-          propane:  { name: "Propane",  runW: 8100, per25: 2.5,   unit: "lb",  tank: 20,   tankName: "tank" },
-          natgas:   { name: "Natural gas", runW: 7290, per25: 52, unit: "ft³", tank: 0,   tankName: "utility line" },
+          gasoline: { name: "Gasoline", runW: 9000, startW: 11000, per25: 0.405, unit: "gal", tank: 6.08, tankName: "built-in tank" },
+          propane:  { name: "Propane",  runW: 8100, startW: 9900, per25: 2.5,   unit: "lb",  tank: 20,   tankName: "tank" },
+          natgas:   { name: "Natural gas", runW: 7290, startW: 11000, per25: 52, unit: "ft³", tank: 0,   tankName: "utility line" },
         },
       },
       wx: { "Sunny": 1.25, "Average": 1.0, "Cloudy": 0.4, "Overcast": 0.15, "Snow on panels": 0.03 },
       month: new Date().getMonth(), wxSel: "Average", startTime: "18:00", startSoc: 100, genOn: false,
+      // Limits tab
+      invSurgeW: 24000, limMode: "gen", limBase: "avg", limSel: [], limExtras: [],
+      gasMeter: 250, gasBtu: 1030, gasHours: 1, gasGen: "chg",
+      gasApps: [
+        { id: "ga1", name: "Furnace", btuHi: 0, btuLo: 0, on: true, lo: false },
+        { id: "ga2", name: "Fireplace", btuHi: 27000, btuLo: 14400, on: true, lo: false },
+        { id: "ga3", name: "Stove / oven", btuHi: 0, btuLo: 0, on: false, lo: false },
+        { id: "ga4", name: "Floor heat", btuHi: 0, btuLo: 0, on: true, lo: false },
+      ],
     },
   };
 }
@@ -491,7 +527,7 @@ S.s.month = new Date().getMonth();   // runtime defaults to this month each time
 function normalize(st) {
   const D = defaults();
   for (const k in D.s) if (st.s[k] === undefined) st.s[k] = D.s[k];
-  for (const k in D.s.gen.fuels) if (!st.s.gen.fuels[k]) st.s.gen.fuels[k] = D.s.gen.fuels[k];
+  for (const k in D.s.gen.fuels) { if (!st.s.gen.fuels[k]) st.s.gen.fuels[k] = D.s.gen.fuels[k]; if (st.s.gen.fuels[k].startW == null) st.s.gen.fuels[k].startW = D.s.gen.fuels[k].startW; }
   (st.devices || []).forEach(d => { if (!d.circuit) d.circuit = guessCircuit(d); });
   if (st.s.gen.maxLoadPct === undefined) st.s.gen.maxLoadPct = D.s.gen.maxLoadPct;
   if (!st.checklists) { st.checklists = D.checklists; delete st["groups"]; }
@@ -522,6 +558,7 @@ document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
   document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
   document.querySelectorAll("section.tab").forEach(x => x.classList.toggle("on", x.id === "tab-" + b.dataset.tab));
   if (b.dataset.tab === "runtime") recalc();
+  if (b.dataset.tab === "limits") renderLimits();
   window.scrollTo(0, 0);
 });
 
@@ -1578,6 +1615,135 @@ async function loadFc(force) {
   renderFc(); recalc();
 }
 
+/* ---------------- limits: watts at once + gas meter ---------------- */
+const devRun = d => d.runW != null ? +d.runW : Math.max(+d.peak || 0, effAvg(d, S.s.month));
+const devStart = d => d.startW != null ? +d.startW : devRun(d);
+function limItems() {
+  const m = S.s.month;
+  return [
+    ...S.devices.filter(d => d.circuit !== "noncrit").map(d => ({ id: d.id, name: d.name, run: devRun(d), start: devStart(d), dev: d, ticked: active(d, m), circ: d.circuit })),
+    ...S.s.limExtras.map(x => ({ id: x.id, name: x.name, run: +x.runW || 0, start: +x.startW || +x.runW || 0, extra: x })),
+  ];
+}
+function limCalc() {
+  const s = S.s, m = s.month, sel = new Set(s.limSel), items = limItems();
+  const chosen = items.filter(i => sel.has(i.id));
+  // the house: ticked devices not already chosen above
+  const baseDevs = S.devices.filter(d => active(d, m) && !sel.has(d.id));
+  const base = baseDevs.reduce((a, d) => a + (s.limBase === "peak" ? devRun(d) : effAvg(d, m)), 0) + (s.idleW || 0);
+  const run = base + chosen.reduce((a, i) => a + i.run, 0);
+  // one thing starts at a time: worst case is the biggest start surge on top of everything else running
+  const surgeOf = i => Math.max(0, i.start - i.run);
+  const pool = s.limBase === "peak" ? [...chosen, ...baseDevs.map(d => ({ name: d.name, run: devRun(d), start: devStart(d) }))] : chosen;
+  const big = pool.reduce((b, i) => surgeOf(i) > (b ? surgeOf(b) : 0) ? i : b, null);
+  const start = run + (big ? surgeOf(big) : 0);
+  return { base, run, start, big, chosen };
+}
+function limBar(label, val, max, note, fmt = fmtW) {
+  const pct = val / max * 100, col = pct > 100 ? "var(--bad)" : pct > 85 ? "var(--warn)" : "var(--ok)";
+  return `<div style="margin:8px 0"><div class="row" style="justify-content:space-between;gap:8px"><span>${label}</span><b style="color:${col}">${fmt(val)} of ${fmt(max)} · ${Math.round(pct)}%</b></div>
+    <div style="height:10px;background:var(--line);border-radius:6px;overflow:hidden;margin-top:4px"><div style="height:100%;width:${Math.min(100, pct)}%;background:${col}"></div></div>
+    ${note ? `<div class="muted" style="font-size:13px;margin-top:2px">${note}</div>` : ""}</div>`;
+}
+function renderLimits() {
+  const s = S.s, g = genFuel(), m = s.month;
+  document.querySelectorAll("#limMode button").forEach(b => b.classList.toggle("on", b.dataset.m === s.limMode));
+  document.querySelectorAll("#limBase button").forEach(b => b.classList.toggle("on", b.dataset.m === s.limBase));
+  const L = limCalc(), dcA = w => w / (s.invEff / 100) / s.battV;
+  let o = `<div class="kv"><span>House (${MONTHS[m]}, ticked, ${s.limBase === "peak" ? "all at peak" : "running normally"} + inverter idle)</span><b>${fmtW(L.base)}</b>
+    <span>Plus what you picked (${L.chosen.length})</span><b>${fmtW(L.run - L.base)}</b>
+    <span><b>Running total</b></span><b>${fmtW(L.run)}</b>
+    <span><b>Moment something starts</b>${L.big ? ` <span class="muted">(${esc(L.big.name)} kicking on)</span>` : ""}</span><b>${fmtW(L.start)}</b></div>`;
+  const ws = [];
+  if (s.limMode === "gen") {
+    const cap = g.runW * (s.gen.maxLoadPct ?? 100) / 100, gs = g.startW || g.runW;
+    o += limBar(`Generator running (${g.name.toLowerCase()})`, L.run, g.runW, `Rated ${fmtW(g.runW)}; the app plans to load it to ${s.gen.maxLoadPct ?? 100}% (${fmtW(cap)}).`);
+    o += limBar(`Generator starting surge`, L.start, gs);
+    o += limBar("FlexBOSS21 output (battery backs up the generator)", L.run, s.invMaxW);
+    o += limBar("FlexBOSS21 surge", L.start, s.invSurgeW || s.invMaxW * 2);
+    if (L.run > g.runW) ws.push(["bad", `The generator alone can't carry ${fmtW(L.run)}. Through the FlexBOSS21 the battery makes up the ${fmtW(L.run - g.runW)} difference (${dcA(L.run - g.runW).toFixed(0)} A from the battery) — fine for a while, but the battery drains instead of charging.`]);
+    else if (L.run > cap) ws.push(["", `Running total is above the ${s.gen.maxLoadPct}% you plan to load the generator to — there's only ${fmtW(Math.max(0, g.runW - L.run))} left before its rating, and none left for charging the battery.`]);
+    else ws.push(["ok", `The generator carries it with ${fmtW(cap - L.run)} to spare (to ${s.gen.maxLoadPct}%) — that's what's left for charging the battery (about ${(Math.max(0, cap - L.run) * 0.96 / s.battV).toFixed(0)} A).`]);
+    if (L.start > gs) ws.push([L.start > (s.invSurgeW || 0) + g.runW ? "bad" : "", `The start surge (${fmtW(L.start)}) is more than the generator's ${fmtW(gs)} starting watts. With the FlexBOSS21 in between, the battery helps with the surge; without it, the generator would bog down or trip.`]);
+  } else {
+    o += limBar("FlexBOSS21 output", L.run, s.invMaxW);
+    o += limBar("FlexBOSS21 surge (0.5 s)", L.start, s.invSurgeW || s.invMaxW * 2);
+    o += limBar("Battery current (no sun)", dcA(L.run), s.maxAmps, "", a => Math.round(a) + " A");
+    if (L.run > s.invMaxW) ws.push(["bad", `${fmtW(L.run - s.invMaxW)} over the FlexBOSS21's ${fmtW(s.invMaxW)} limit.`]);
+    if (dcA(L.run) > s.maxAmps) ws.push(["bad", `That pulls ${dcA(L.run).toFixed(0)} A from the battery — over your ${s.maxAmps} A limit.`]);
+    if (L.start > (s.invSurgeW || 0)) ws.push(["bad", `The start surge (${fmtW(L.start)}) is over the FlexBOSS21's ${fmtW(s.invSurgeW)} surge rating.`]);
+    if (!ws.length) ws.push(["ok", `Fine on the battery: ${fmtW(s.invMaxW - L.run)} of inverter room left, ${dcA(L.run).toFixed(0)} A from the battery.`]);
+  }
+  o += ws.map(([c, x]) => `<div class="warn ${c}" ${c === "ok" ? 'style="border-color:var(--ok);background:color-mix(in srgb,var(--ok) 10%,var(--card))"' : c === "bad" ? 'style="border-color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,var(--card))"' : ""}>${x}</div>`).join("");
+  $("#limOut").innerHTML = o;
+  // pick list
+  const sel = new Set(s.limSel);
+  let t = `<tr><th></th><th>Item</th><th>Run W</th><th>Start W</th><th></th></tr>`;
+  limItems().sort((a, b) => (sel.has(b.id) - sel.has(a.id)) || (b.run - a.run)).forEach(i => {
+    t += `<tr data-id="${i.id}"><td><input type="checkbox" data-a="sel" ${sel.has(i.id) ? "checked" : ""}></td><td>${esc(i.name)}${i.ticked ? ` <span class="muted" style="font-size:12px">· in house load</span>` : ""}${i.circ === "smart" ? ` <span class="muted" style="font-size:12px">· smart load</span>` : ""}</td>
+      <td><input type="number" data-a="run" value="${Math.round(i.run)}" style="width:80px"></td><td><input type="number" data-a="start" value="${Math.round(i.start)}" style="width:80px"></td>
+      <td>${i.extra ? `<button class="i" data-a="del" title="Remove">✕</button>` : (i.dev.runW != null || i.dev.startW != null) ? `<button class="i" data-a="reset" title="Back to Emporia peak">↺</button>` : ""}</td></tr>`;
+  });
+  $("#limTbl").innerHTML = t;
+  $("#limTbl").querySelectorAll("tr[data-id]").forEach(tr => {
+    const id = tr.dataset.id, it = limItems().find(x => x.id === id);
+    tr.querySelector('[data-a="sel"]').onchange = e => { const st = new Set(S.s.limSel); e.target.checked ? st.add(id) : st.delete(id); S.s.limSel = [...st]; save(); renderLimits(); };
+    const setV = (k, v) => { const obj = it.extra || it.dev; if (it.extra) obj[k === "run" ? "runW" : "startW"] = +v || 0; else obj[k === "run" ? "runW" : "startW"] = v === "" ? null : +v; save(); };
+    tr.querySelector('[data-a="run"]').onchange = e => { setV("run", e.target.value); renderLimits(); };
+    tr.querySelector('[data-a="start"]').onchange = e => { setV("start", e.target.value); renderLimits(); };
+    tr.querySelector('[data-a="del"]')?.addEventListener("click", () => { S.s.limExtras = S.s.limExtras.filter(x => x.id !== id); S.s.limSel = S.s.limSel.filter(x => x !== id); save(); renderLimits(); });
+    tr.querySelector('[data-a="reset"]')?.addEventListener("click", () => { delete it.dev.runW; delete it.dev.startW; save(); renderLimits(); });
+  });
+  renderGas(L);
+}
+function genCfh(w) { const f = S.s.gen.fuels.natgas; return fuelRate(f, Math.min(w, f.runW)); }
+function renderGas(L = limCalc()) {
+  const s = S.s, f = s.gen.fuels.natgas;
+  $("#gasMeter").value = s.gasMeter; $("#gasBtu").value = s.gasBtu; $("#gasHours").value = s.gasHours;
+  const cap = f.runW * (s.gen.maxLoadPct ?? 100) / 100;
+  const genW = s.gasGen === "max" ? f.runW : s.gasGen === "load" ? Math.min(L.run, f.runW) : Math.max(Math.min(L.run, f.runW), cap);
+  const gcfh = genCfh(genW);
+  const rows = s.gasApps.map(a => ({ a, cfh: a.on ? ((a.lo && a.btuLo ? a.btuLo : a.btuHi) || 0) / (s.gasBtu || 1030) : 0 }));
+  const total = (s.gasGenOn !== false ? gcfh : 0) + rows.reduce((x, r) => x + r.cfh, 0);
+  let t = `<tr><th></th><th>Appliance</th><th>High BTU/h</th><th>Low BTU/h</th><th>Setting</th><th>ft³/h</th><th></th></tr>`;
+  t += `<tr><td><input type="checkbox" id="gasGenOn" ${s.gasGenOn !== false ? "checked" : ""}></td><td>Generator (natural gas)</td><td colspan="3"><select id="gasGen"><option value="chg" ${s.gasGen === "chg" ? "selected" : ""}>Charging the battery (${s.gen.maxLoadPct}% = ${fmtW(cap)})</option><option value="load" ${s.gasGen === "load" ? "selected" : ""}>Just the watts above (${fmtW(Math.min(L.run, f.runW))})</option><option value="max" ${s.gasGen === "max" ? "selected" : ""}>Flat out (${fmtW(f.runW)})</option></select></td><td><b>${gcfh.toFixed(0)}</b></td><td></td></tr>`;
+  rows.forEach(({ a, cfh }) => {
+    t += `<tr data-id="${a.id}"><td><input type="checkbox" data-a="on" ${a.on ? "checked" : ""}></td><td><input data-a="name" value="${esc(a.name)}" style="width:120px"></td>
+      <td><input type="number" data-a="btuHi" value="${a.btuHi || ""}" placeholder="from plate" style="width:95px"></td><td><input type="number" data-a="btuLo" value="${a.btuLo || ""}" placeholder="—" style="width:85px"></td>
+      <td>${a.btuLo ? `<select data-a="lo"><option value="0" ${!a.lo ? "selected" : ""}>High</option><option value="1" ${a.lo ? "selected" : ""}>Low</option></select>` : "High"}</td><td><b>${a.on ? cfh.toFixed(0) : "—"}</b>${a.on && !a.btuHi ? ` <span style="color:var(--bad)">?</span>` : ""}</td><td><button class="i" data-a="del" title="Remove">✕</button></td></tr>`;
+  });
+  $("#gasTbl").innerHTML = t;
+  const pct = total / s.gasMeter * 100, col = pct > 100 ? "var(--bad)" : pct > 85 ? "var(--warn)" : "var(--ok)";
+  const missing = s.gasApps.filter(a => a.on && !a.btuHi).map(a => a.name);
+  $("#gasOut").innerHTML = `<div class="row" style="justify-content:space-between"><span>Everything ticked at once</span><b style="color:${col}">${total.toFixed(0)} of ${s.gasMeter} ft³/h · ${Math.round(pct)}%</b></div>
+    <div style="height:10px;background:var(--line);border-radius:6px;overflow:hidden;margin:4px 0 8px"><div style="height:100%;width:${Math.min(100, pct)}%;background:${col}"></div></div>
+    <div class="kv"><span>Room left on the meter</span><b>${(s.gasMeter - total).toFixed(0)} ft³/h</b><span>Gas used in ${s.gasHours} h (if all run the whole time)</span><b>${(total * s.gasHours).toFixed(0)} ft³ · ${(total * s.gasHours * (s.gasBtu || 1030) / 1e5).toFixed(1)} therms</b></div>
+    ${missing.length ? `<div class="warn">Enter the BTU rating for: ${missing.map(esc).join(", ")} — counted as 0 until then.</div>` : ""}
+    ${pct > 100 ? `<div class="warn" style="border-color:var(--bad)">Over the meter by ${(total - s.gasMeter).toFixed(0)} ft³/h. Pressure can drop and the generator may sputter or the furnace may short-cycle. Turn something down (fireplace to low, skip the oven) while the generator runs.</div>` : ""}`;
+  $("#gasGenOn").onchange = e => { S.s.gasGenOn = e.target.checked; save(); renderGas(); };
+  $("#gasGen").onchange = e => { S.s.gasGen = e.target.value; save(); renderGas(); };
+  $("#gasTbl").querySelectorAll("tr[data-id]").forEach(tr => {
+    const a = S.s.gasApps.find(x => x.id === tr.dataset.id);
+    tr.querySelector('[data-a="on"]').onchange = e => { a.on = e.target.checked; save(); renderGas(); };
+    tr.querySelector('[data-a="name"]').oninput = e => { a.name = e.target.value; save(); };
+    tr.querySelector('[data-a="btuHi"]').onchange = e => { a.btuHi = +e.target.value || 0; save(); renderGas(); };
+    tr.querySelector('[data-a="btuLo"]').onchange = e => { a.btuLo = +e.target.value || 0; if (!a.btuLo) a.lo = false; save(); renderGas(); };
+    tr.querySelector('[data-a="lo"]')?.addEventListener("change", e => { a.lo = e.target.value === "1"; save(); renderGas(); });
+    tr.querySelector('[data-a="del"]').onclick = () => { if (confirm(`Remove ${a.name}?`)) { S.s.gasApps = S.s.gasApps.filter(x => x !== a); save(); renderGas(); } };
+  });
+}
+document.querySelectorAll("#limMode button").forEach(b => b.onclick = () => { S.s.limMode = b.dataset.m; save(); renderLimits(); });
+document.querySelectorAll("#limBase button").forEach(b => b.onclick = () => { S.s.limBase = b.dataset.m; save(); renderLimits(); });
+$("#limAdd").onclick = () => {
+  const n = $("#limNewName").value.trim(), r = +$("#limNewRun").value || 0; if (!n || !r) return toast("Enter a name and running watts");
+  const x = { id: uid(), name: n, runW: r, startW: +$("#limNewStart").value || r };
+  S.s.limExtras.push(x); S.s.limSel.push(x.id); $("#limNewName").value = $("#limNewRun").value = $("#limNewStart").value = ""; save(); renderLimits();
+};
+$("#gasMeter").onchange = e => { S.s.gasMeter = +e.target.value || 250; save(); renderGas(); };
+$("#gasBtu").onchange = e => { S.s.gasBtu = +e.target.value || 1030; save(); renderGas(); };
+$("#gasHours").onchange = e => { S.s.gasHours = +e.target.value || 1; save(); renderGas(); };
+$("#gasAdd").onclick = () => { S.s.gasApps.push({ id: uid(), name: "New appliance", btuHi: 0, btuLo: 0, on: true, lo: false }); save(); renderGas(); };
+
 /* ---------------- settings ---------------- */
 function renderSettings() {
   document.querySelectorAll("[data-s]").forEach(el => {
@@ -1672,7 +1838,7 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => { 
 applyTheme(theme);
 function renderAll() {
   renderDefaults();
-  renderGenSettings(); renderChecklist(); renderDevices(); renderPresets(); renderRuntimeControls(); renderSettings(); renderFc(); recalc(); }
+  renderGenSettings(); renderChecklist(); renderDevices(); renderPresets(); renderRuntimeControls(); renderSettings(); renderFc(); recalc(); if ($("#tab-limits").classList.contains("on")) renderLimits(); }
 renderAll();
 window.addEventListener("resize", () => { if ($("#tab-runtime").classList.contains("on")) recalc(); });
 
