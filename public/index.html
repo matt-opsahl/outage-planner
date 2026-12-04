@@ -247,7 +247,7 @@ canvas{width:100%;height:300px;display:block}
     <div class="seg" id="limMode" style="margin-bottom:8px"><button data-m="gen">On the generator</button><button data-m="batt">Battery only</button></div>
     <div class="seg" id="limBase" style="margin-bottom:8px"><button data-m="avg">House running normally</button><button data-m="peak">House worst case (all ticked at peak)</button></div>
     <div id="limOut"></div>
-    <p class="muted" style="margin:10px 0 4px">Tick what you want to add. <b>Run</b> = watts while it's on, <b>Start</b> = the moment it kicks on (motors and compressors surge; heaters don't). Edit them from the nameplate — defaults are your Emporia peaks.</p>
+    <p class="muted" style="margin:10px 0 4px">Tick what you want to add. <b>Run</b> = watts while it's on, <b>Start</b> = the moment it kicks on (motors and compressors surge; heaters don't). <b>Run</b> is your Emporia peak. <b>Start</b> is the highest 1-second reading Emporia caught when it switched on (from your 1-second exports) — a motor's real inrush lasts a fraction of a second, so the true peak is somewhat higher. Items marked "not seen starting" didn't start during those exports. Type a nameplate number to override.</p>
     <div style="overflow-x:auto"><table id="limTbl"></table></div>
     <div class="row" style="margin-top:8px;flex-wrap:wrap"><input id="limNewName" placeholder="Something else (e.g. space heater)" style="flex:1;min-width:160px"><input id="limNewRun" type="number" placeholder="Run W" style="width:90px"><input id="limNewStart" type="number" placeholder="Start W" style="width:90px"><button class="b" id="limAdd">Add</button></div>
   </div>
@@ -1617,7 +1617,10 @@ async function loadFc(force) {
 
 /* ---------------- limits: watts at once + gas meter ---------------- */
 const devRun = d => d.runW != null ? +d.runW : Math.max(+d.peak || 0, effAvg(d, S.s.month));
-const devStart = d => d.startW != null ? +d.startW : devRun(d);
+// Start watts: what you typed (nameplate) > the highest 1-second reading Emporia caught as it switched on > its running watts.
+// Emporia's 1-second readings average a motor's inrush (it lasts a fraction of a second), so they show part of it, not all.
+const devStart = d => d.startW != null ? +d.startW : d.startEmp != null ? Math.max(+d.startEmp, devRun(d)) : devRun(d);
+const startSrc = d => d.startW != null ? "yours" : d.startEmp != null ? "Emporia 1-sec" : "not seen starting";
 function limItems() {
   const m = S.s.month;
   return [
@@ -1681,7 +1684,7 @@ function renderLimits() {
   let t = `<tr><th></th><th>Item</th><th>Run W</th><th>Start W</th><th></th></tr>`;
   limItems().sort((a, b) => (sel.has(b.id) - sel.has(a.id)) || (b.run - a.run)).forEach(i => {
     t += `<tr data-id="${i.id}"><td><input type="checkbox" data-a="sel" ${sel.has(i.id) ? "checked" : ""}></td><td>${esc(i.name)}${i.ticked ? ` <span class="muted" style="font-size:12px">· in house load</span>` : ""}${i.circ === "smart" ? ` <span class="muted" style="font-size:12px">· smart load</span>` : ""}</td>
-      <td><input type="number" data-a="run" value="${Math.round(i.run)}" style="width:80px"></td><td><input type="number" data-a="start" value="${Math.round(i.start)}" style="width:80px"></td>
+      <td><input type="number" data-a="run" value="${Math.round(i.run)}" style="width:80px"></td><td><input type="number" data-a="start" value="${Math.round(i.start)}" style="width:80px">${i.dev ? `<div class="muted" style="font-size:11px">${startSrc(i.dev)}</div>` : ""}</td>
       <td>${i.extra ? `<button class="i" data-a="del" title="Remove">✕</button>` : (i.dev.runW != null || i.dev.startW != null) ? `<button class="i" data-a="reset" title="Back to Emporia peak">↺</button>` : ""}</td></tr>`;
   });
   $("#limTbl").innerHTML = t;
