@@ -617,7 +617,7 @@ $("#copyAllBtn").onclick = () => {
   }, { replace: true });
 };
 let editMode = false;
-let focusSub = null;
+let focusSub = null, focusTask = null;
 function renderChecklist() {
   renderSeasons();
   if (!editMode) groups().forEach(g => g.tasks.forEach(t => { if (t.sub) { t.sub = t.sub.filter(x => x.text.trim()); if (!t.sub.length) delete t.sub; } }));   // drop blank sub-items
@@ -643,11 +643,15 @@ function renderChecklist() {
       if (!editMode) tx.onclick = () => setDone(!t.done);
       tx.oninput = () => { t.text = tx.value; save(); };
       r.querySelector('[data-a="addsub"]')?.addEventListener("click", () => { const ns = { id: uid(), text: "", done: false }; (t.sub ||= []).push(ns); focusSub = ns.id; save(); renderChecklist(); });
-      r.querySelector('[data-a="indent"]')?.addEventListener("click", () => {
+      const indent = () => {
+        if (ti === 0) return;
         const above = g.tasks[ti - 1]; above.sub ||= [];
         above.sub.push({ id: t.id, text: t.text, done: t.done }, ...subs.map(x => ({ ...x })));   // its own sub-items come along, one level
-        g.tasks.splice(ti, 1); save(); renderChecklist();
-      });
+        g.tasks.splice(ti, 1); focusSub = t.id; save(); renderChecklist();
+      };
+      r.querySelector('[data-a="indent"]')?.addEventListener("click", indent);
+      if (editMode) tx.addEventListener("keydown", e => { if (e.key === "Tab" && !e.shiftKey && ti > 0) { e.preventDefault(); indent(); } });
+      if (editMode && focusTask === t.id) setTimeout(() => { tx.focus(); tx.setSelectionRange(tx.value.length, tx.value.length); }, 0);
       r.querySelector('[data-a="up"]')?.addEventListener("click", () => { if (ti > 0) { [g.tasks[ti - 1], g.tasks[ti]] = [g.tasks[ti], g.tasks[ti - 1]]; save(); renderChecklist(); } });
       r.querySelector('[data-a="cp"]')?.addEventListener("click", () => copyTask(g, t));
       r.querySelector('[data-a="del"]')?.addEventListener("click", () => { if (subs.length && !confirm(`Delete "${t.text}" and its ${subs.length} sub-item${subs.length === 1 ? "" : "s"}?`)) return; g.tasks.splice(ti, 1); save(); renderChecklist(); });
@@ -663,11 +667,19 @@ function renderChecklist() {
         scb.onchange = () => setSub(scb.checked);
         if (!editMode) stx.onclick = () => setSub(!su.done);
         stx.oninput = () => { su.text = stx.value; save(); };
-        q.querySelector('[data-a="out"]')?.addEventListener("click", () => { subs.splice(si, 1); g.tasks.splice(ti + 1, 0, { id: su.id || uid(), text: su.text, done: su.done }); if (!subs.length) delete t.sub; save(); renderChecklist(); });
+        const outdent = () => {
+          // it becomes a main step right after its parent; sub-items below it come along as its own sub-items
+          const below = subs.splice(si);
+          below.shift();
+          const nt = { id: su.id || uid(), text: su.text, done: su.done, ...(below.length ? { sub: below } : {}) };
+          g.tasks.splice(ti + 1, 0, nt); if (!subs.length) delete t.sub; focusTask = nt.id; save(); renderChecklist();
+        };
+        q.querySelector('[data-a="out"]')?.addEventListener("click", outdent);
+        if (editMode) stx.addEventListener("keydown", e => { if (e.key === "Tab") { e.preventDefault(); if (e.shiftKey) outdent(); } });
         q.querySelector('[data-a="sup"]')?.addEventListener("click", () => { if (si > 0) { [subs[si - 1], subs[si]] = [subs[si], subs[si - 1]]; save(); renderChecklist(); } });
         q.querySelector('[data-a="sdel"]')?.addEventListener("click", () => { subs.splice(si, 1); if (!subs.length) delete t.sub; save(); renderChecklist(); });
         if (stx.addEventListener) stx.addEventListener("keydown", e => { if (e.key === "Enter" && editMode) { const ns = { id: uid(), text: "", done: false }; subs.splice(si + 1, 0, ns); focusSub = ns.id; save(); renderChecklist(); } });
-        if (focusSub === su.id && editMode) setTimeout(() => stx.focus(), 0);
+        if (focusSub === su.id && editMode) setTimeout(() => { stx.focus(); stx.setSelectionRange(stx.value.length, stx.value.length); }, 0);
         c.appendChild(q);
       });
     });
@@ -687,7 +699,7 @@ function renderChecklist() {
     }
     wrap.appendChild(c);
   });
-  focusSub = null;
+  focusSub = focusTask = null;
   $("#ckProg").textContent = `${done} of ${total} done`;
   $("#ckEdit").textContent = editMode ? "Done editing" : "Edit list";
   $("#ckAddGroup").classList.toggle("hidden", !editMode);
